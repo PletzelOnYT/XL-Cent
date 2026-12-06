@@ -1,6 +1,6 @@
--- XL Cent v1.5.0: player teleport and flight pose update
+-- XL Cent v1.6.0: persistent configs, visual range, and teleport positioning
 local ok, startupError = xpcall(function()
--- XL Cent v1.5.0
+-- XL Cent v1.6.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.5.0"
+local VERSION = "v1.6.0"
 
 local Speed = 1
 local Jump = 1
@@ -372,12 +372,13 @@ Content.Position = UDim2.fromOffset(132,62)
 Content.BackgroundTransparency = 1
 Content.Parent = Main
 
-local Categories = {"Movement","Troll","Tools","Visuals"}
+local Categories = {"Movement","Troll","Tools","Visuals","Config"}
 local Pages = {}
 local Active = nil
 
 for i,name in ipairs(Categories) do
     local page = Instance.new("ScrollingFrame")
+    page.Name = name
     page.Size = UDim2.fromScale(1,1)
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
@@ -441,7 +442,14 @@ local function section(parent, name)
     order(parent,label)
 end
 
-local function slider(parent, name, minimum, maximum, initial, callback)
+local configControls = {}
+local function registerSetting(parent, name, initial, setter)
+    local entry = {key=parent.Name .. "/" .. name, value=initial, apply=setter}
+    table.insert(configControls,entry)
+    return entry
+end
+
+local function slider(parent, name, minimum, maximum, initial, callback, formatter)
     local holder = glass(parent,UDim2.new(1,-4,0,64),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
@@ -479,12 +487,14 @@ local function slider(parent, name, minimum, maximum, initial, callback)
     corner(knob,20)
 
     local value = initial
+    local entry
     local function setValue(v)
         value = math.clamp(v,minimum,maximum)
         local alpha = (value-minimum)/(maximum-minimum)
         fill.Size = UDim2.fromScale(alpha,1)
         knob.Position = UDim2.fromScale(alpha,0.5)
-        label.Text = name.."  |  "..string.format("%.1f",value)
+        label.Text = name.."  |  "..(formatter and formatter(value) or string.format("%.1f",value))
+        if entry then entry.value = value end
         callback(value)
     end
 
@@ -526,7 +536,10 @@ local function slider(parent, name, minimum, maximum, initial, callback)
         end
     end))
 
-    label.Text = name.."  |  "..initial
+    label.Text = name.."  |  "..(formatter and formatter(initial) or tostring(initial))
+    entry = registerSetting(parent,name,initial,function(v)
+        if type(v)=="number" and v==v and math.abs(v)<math.huge then setValue(v) end
+    end)
     return setValue
 end
 
@@ -555,12 +568,17 @@ local function toggle(parent,name,initial,callback)
     knob.BackgroundColor3 = Color3.fromRGB(242,246,244)
     knob.BorderSizePixel = 0
     corner(knob,9)
+    local entry
     local function set(v,notify)
         enabled = v
+        if entry then entry.value = v end
         TweenService:Create(button,TweenInfo.new(0.18),{BackgroundColor3=v and GREEN or Color3.fromRGB(54,54,59)}):Play()
         TweenService:Create(knob,TweenInfo.new(0.2,Enum.EasingStyle.Quart),{Position=UDim2.fromOffset(v and 24 or 4,4)}):Play()
         if notify then callback(v) end
     end
+    entry = registerSetting(parent,name,initial,function(v)
+        if type(v)=="boolean" then set(v,true) end
+    end)
     set(initial,false)
     button.Activated:Connect(function() set(not enabled,true) end)
     local rowHit = Instance.new("TextButton",holder)
@@ -730,7 +748,7 @@ toggle(movement,"Infinite Jump",false,function(enabled) InfiniteJump = enabled e
 do
     local selectedPlayer
     local expanded = false
-    local dropdown = makeButton(movement, "Select Player  ▾", UDim2.new(1,-4,0,37), UDim2.new())
+    local dropdown = makeButton(movement, "Select Player  ▾", UDim2.new(1,-4,0,42), UDim2.new())
     dropdown.TextTruncate = Enum.TextTruncate.AtEnd
     order(movement, dropdown)
 
@@ -758,12 +776,11 @@ do
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Padding = UDim.new(0,4)
 
-    local teleport = makeButton(movement,"Teleport",UDim2.new(1,-4,0,37),UDim2.new())
+    local teleport = makeButton(movement,"Teleport",UDim2.new(1,-4,0,42),UDim2.new())
     order(movement,teleport)
 
     local function updateButtons()
         dropdown.Text = (selectedPlayer and selectedPlayer.Name or "Select Player") .. (expanded and "  ▴" or "  ▾")
-        teleport.BackgroundColor3 = selectedPlayer and Color3.fromRGB(28,105,66) or Color3.fromRGB(35,35,38)
     end
 
     local function setExpanded(value)
@@ -816,7 +833,7 @@ do
         local hum = own and own:FindFirstChildOfClass("Humanoid")
         local targetHum = target and target:FindFirstChildOfClass("Humanoid")
         if not root or not destination or not hum or hum.Health <= 0 or not targetHum or targetHum.Health <= 0 then return end
-        root.CFrame = destination.CFrame + Vector3.new(0,3,0)
+        root.CFrame = destination.CFrame * CFrame.new(0,0,1)
         setExpanded(false)
     end)
     track(Players.PlayerAdded:Connect(function() rebuild() end))
@@ -828,8 +845,8 @@ do
 end
 
 section(movement,"SETTINGS")
-slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; updateMovement() end)
-slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; updateMovement() end)
+slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; if boundHum then updateMovement() end end)
+slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; if boundHum then updateMovement() end end)
 slider(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
@@ -1021,8 +1038,8 @@ end)
 local CollectionService = game:GetService("CollectionService")
 local V = {
     esp=false, names=true, distance=true, health=true, boxes=false,
-    espThrough=true, espHue=145, espRange=250,
-    chams=false, chamsThrough=true, chamsHue=145, chamsRange=250,
+    espThrough=true, espHue=145, espRange=1000,
+    chams=false, chamsThrough=true, chamsHue=145, chamsRange=1000,
     fillOpacity=0.35, outlineOpacity=1,
 }
 local worldVisualFolder = Instance.new("Folder")
@@ -1041,6 +1058,7 @@ local function makeVisual(model, root)
     billboard.Size = UDim2.fromOffset(180,54)
     billboard.StudsOffsetWorldSpace = Vector3.new(0,3.5,0)
     billboard.LightInfluence = 0
+    billboard.MaxDistance = math.huge
     local label = Instance.new("TextLabel", billboard)
     label.Size = UDim2.fromScale(1,1)
     label.BackgroundTransparency = 1
@@ -1087,8 +1105,8 @@ local function updateVisuals()
         local hum = model:FindFirstChildOfClass("Humanoid")
         if root and root:IsA("BasePart") and (not hum or hum.Health > 0) then
             local dist = (root.Position-cam.CFrame.Position).Magnitude
-            local showESP = V.esp and dist <= V.espRange
-            local showChams = V.chams and dist <= V.chamsRange
+            local showESP = V.esp and (V.espRange >= 999.5 or dist <= V.espRange)
+            local showChams = V.chams and (V.chamsRange >= 999.5 or dist <= V.chamsRange)
             if showESP or showChams then
                 keep[model] = true
                 local entry = visualsByModel[model] or makeVisual(model,root)
@@ -1132,15 +1150,133 @@ toggle(visuals,"Health",true,function(v) V.health=v end)
 toggle(visuals,"Boxes",false,function(v) V.boxes=v end)
 toggle(visuals,"Labels through walls",true,function(v) V.espThrough=v end)
 slider(visuals,"ESP Color Hue",0,360,145,function(v) V.espHue=v end)
-slider(visuals,"ESP Range (studs)",25,1000,250,function(v) V.espRange=v end)
+slider(visuals,"ESP Range (studs)",25,1000,1000,function(v) V.espRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 section(visuals,"CHAMS")
 toggle(visuals,"Chams",false,function(v) V.chams=v; updateVisuals() end)
 toggle(visuals,"Chams through walls",true,function(v) V.chamsThrough=v end)
 slider(visuals,"Chams Color Hue",0,360,145,function(v) V.chamsHue=v end)
 slider(visuals,"Fill Opacity",0,1,0.35,function(v) V.fillOpacity=v end)
 slider(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
-slider(visuals,"Chams Range (studs)",25,1000,250,function(v) V.chamsRange=v end)
+slider(visuals,"Chams Range (studs)",25,1000,1000,function(v) V.chamsRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 
+
+-- Named local configuration profiles. No network calls or executable config data.
+do
+    local page = Pages.Config
+    local HttpService = game:GetService("HttpService")
+    local path = "XL_Cent_Configs.json"
+    local persistent = type(readfile)=="function" and type(writefile)=="function" and type(isfile)=="function"
+    local profiles = {}
+    local canWrite = true
+    if persistent then
+        local ok, data = pcall(function()
+            if not isfile(path) then return {} end
+            local decoded = HttpService:JSONDecode(readfile(path))
+            assert(type(decoded)=="table" and type(decoded.profiles)=="table", "Invalid config file")
+            return decoded.profiles
+        end)
+        if ok then profiles = data else canWrite = false; warn("[XL Cent] Config read failed: "..tostring(data)) end
+    end
+    local nameBox = Instance.new("TextBox")
+    nameBox.Size = UDim2.new(1,-4,0,42)
+    nameBox.BackgroundColor3 = Color3.fromRGB(35,35,38)
+    nameBox.BackgroundTransparency = 0.15
+    nameBox.BorderSizePixel = 0
+    nameBox.TextColor3 = Color3.new(1,1,1)
+    nameBox.PlaceholderColor3 = Color3.fromRGB(160,160,165)
+    nameBox.Font = Enum.Font.GothamMedium
+    nameBox.TextSize = 13
+    nameBox.ClearTextOnFocus = false
+    nameBox.PlaceholderText = "Config Name"
+    nameBox.Text = ""
+    nameBox.Parent = page
+    corner(nameBox,9); stroke(nameBox,0.88); order(page,nameBox)
+    local save = makeButton(page,"Save",UDim2.new(1,-4,0,42),UDim2.new()); order(page,save)
+    local picker = makeButton(page,"Select Config  ▾",UDim2.new(1,-4,0,42),UDim2.new()); order(page,picker)
+    picker.TextTruncate = Enum.TextTruncate.AtEnd
+    local list = Instance.new("ScrollingFrame")
+    list.Size = UDim2.new(1,-4,0,108)
+    list.BackgroundColor3 = Color3.fromRGB(21,22,24)
+    list.BorderSizePixel = 0
+    list.ScrollBarThickness = 3
+    list.ScrollBarImageColor3 = GREEN
+    list.ScrollingDirection = Enum.ScrollingDirection.Y
+    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    list.CanvasSize = UDim2.new()
+    list.ClipsDescendants = true
+    list.Visible = false
+    list.Parent = page
+    corner(list,9); order(page,list)
+    local pad = Instance.new("UIPadding",list)
+    pad.PaddingLeft = UDim.new(0,4); pad.PaddingRight = UDim.new(0,7)
+    pad.PaddingTop = UDim.new(0,4); pad.PaddingBottom = UDim.new(0,4)
+    local layout = Instance.new("UIListLayout",list)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0,4)
+    local load = makeButton(page,"Load",UDim2.new(1,-4,0,42),UDim2.new()); order(page,load)
+    local delete = makeButton(page,"Delete",UDim2.new(1,-4,0,42),UDim2.new()); order(page,delete)
+    local selected, expanded
+    local function showList(v)
+        expanded = v; list.Visible = v
+        picker.Text = (selected or "Select Config") .. (v and "  ▴" or "  ▾")
+    end
+    local function feedback(button, message, normal)
+        button.Text = message
+        task.delay(1.8,function() if button.Parent and button.Text==message then button.Text=normal end end)
+    end
+    local function rebuild()
+        for _,child in ipairs(list:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
+        local names = {}
+        for n,v in pairs(profiles) do if type(n)=="string" and type(v)=="table" then table.insert(names,n) end end
+        table.sort(names,function(a,b) return a:lower()<b:lower() end)
+        for i,n in ipairs(names) do
+            local row = makeButton(list,n,UDim2.new(1,0,0,30),UDim2.new())
+            row.LayoutOrder=i; row.TextTruncate=Enum.TextTruncate.AtEnd
+            row.Activated:Connect(function() selected=n; nameBox.Text=n; showList(false) end)
+        end
+        list.Size = UDim2.new(1,-4,0,math.min(108,math.max(38,#names*34+4)))
+        showList(expanded==true)
+    end
+    local function persist()
+        if not persistent or not canWrite then return false end
+        local ok,err = pcall(function()
+            local encoded = HttpService:JSONEncode({schema=1,profiles=profiles})
+            writefile(path,encoded)
+            assert(readfile(path)==encoded,"Config verification failed")
+        end)
+        if not ok then warn("[XL Cent] Config save failed: "..tostring(err)) end
+        return ok
+    end
+    picker.Activated:Connect(function() if not expanded then rebuild(); list.CanvasPosition=Vector2.zero end; showList(not expanded) end)
+    save.Activated:Connect(function()
+        local n = nameBox.Text:match("^%s*(.-)%s*$")
+        if n=="" or #n>64 or n:find("%c") then feedback(save,"Invalid Name","Save"); return end
+        local snapshot = {}
+        for _,entry in ipairs(configControls) do snapshot[entry.key]=entry.value end
+        profiles[n]=snapshot; selected=n; showList(false); rebuild()
+        feedback(save,persist() and "Saved" or "Saved (Session Only)","Save")
+    end)
+    load.Activated:Connect(function()
+        local data = selected and profiles[selected]
+        if type(data)~="table" then return end
+        for _,entry in ipairs(configControls) do
+            local v = data[entry.key]
+            if v~=nil and type(v)==type(entry.value) then
+                local ok,err = pcall(entry.apply,v)
+                if not ok then warn("[XL Cent] Config setting failed: "..entry.key..": "..tostring(err)) end
+            end
+        end
+        feedback(load,"Loaded","Load")
+    end)
+    delete.Activated:Connect(function()
+        if not selected or not profiles[selected] then return end
+        local n=selected
+        profiles[n]=nil; selected=nil; nameBox.Text=""; showList(false); rebuild()
+        feedback(delete,persist() and "Deleted" or "Deleted (Session Only)","Delete")
+    end)
+    track(page:GetPropertyChangedSignal("Visible"):Connect(function() if not page.Visible then showList(false) end end))
+    rebuild()
+end
 
 local antiElapsed, visualElapsed = 0,0
 track(RunService.Heartbeat:Connect(function(dt)
@@ -1204,7 +1340,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.5.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.6.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
