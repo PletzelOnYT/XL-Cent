@@ -1,6 +1,6 @@
--- XL Cent v1.12.0: rollback of v1.8.0 and v1.9.0 feature additions
+-- XL Cent v1.14.0: Aim tab and configurable camera assist
 local ok, startupError = xpcall(function()
--- XL Cent v1.12.0
+-- XL Cent v1.14.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.12.0"
+local VERSION = "v1.14.0"
 
 local Speed = 1
 local Jump = 1
@@ -229,17 +229,17 @@ Minimize.TextSize = 25
 Close.TextSize = 27
 
 local Mini = Instance.new("TextButton")
-Mini.Size = UDim2.fromOffset(56,56)
-Mini.Position = UDim2.new(0,14,0.5,-28)
+Mini.Size = UDim2.fromOffset(40,40)
+Mini.Position = UDim2.new(0,14,0.5,-20)
 Mini.BackgroundColor3 = GREEN
 Mini.BackgroundTransparency = 0.08
 Mini.Text = "XL"
 Mini.TextColor3 = Color3.new(1,1,1)
 Mini.Font = Enum.Font.GothamBold
-Mini.TextSize = 19
+Mini.TextSize = 15
 Mini.Visible = false
 Mini.Parent = GUI
-corner(Mini,10)
+corner(Mini,8)
 stroke(Mini,0.35)
 -- Upload a logo in Roblox Creator Dashboard and paste its asset ID below.
 local LOGO_IMAGE = "" -- e.g. "rbxassetid://YOUR_ASSET_ID"
@@ -251,6 +251,15 @@ if LOGO_IMAGE ~= "" then
     logo.Position = UDim2.fromOffset(4,4)
     logo.ScaleType = Enum.ScaleType.Fit
     logo.Image = LOGO_IMAGE
+end
+
+local function clampMini(x,y)
+    local bounds = GUI.AbsoluteSize
+    if bounds.X <= 0 or bounds.Y <= 0 then return end
+    local size = Mini.AbsoluteSize
+    local maxX = math.max(0,bounds.X-size.X)
+    local maxY = math.max(0,bounds.Y-size.Y)
+    Mini.Position = UDim2.fromOffset(math.clamp(x,0,maxX),math.clamp(y,0,maxY))
 end
 
 local windowPosition = Main.Position
@@ -266,6 +275,11 @@ local function resize()
     local v = cam.ViewportSize
     if v == lastViewport then return end
     lastViewport = v
+    local bounds = GUI.AbsoluteSize
+    if bounds.X > 0 and bounds.Y > 0 then
+        clampMini(Mini.Position.X.Scale*bounds.X+Mini.Position.X.Offset,
+            Mini.Position.Y.Scale*bounds.Y+Mini.Position.Y.Offset)
+    end
     local touch = UIS.TouchEnabled and not UIS.KeyboardEnabled
     fitScale = math.max(0.2,math.min(touch and 0.88 or 1,(v.X-44)/490,(v.Y-54)/340))
     if not transitioning then scale.Scale = fitScale end
@@ -303,7 +317,46 @@ local function animateWindow(open)
     windowTween:Play(); scaleTween:Play()
 end
 Minimize.Activated:Connect(function() if not transitioning then animateWindow(false) end end)
-Mini.Activated:Connect(function() if not transitioning then animateWindow(true) end end)
+-- Track the initiating pointer so a drag never opens the window.
+do
+    local pointer, origin, originX, originY
+    local moved = false
+    Mini.Active = true
+    Mini.InputBegan:Connect(function(input)
+        if pointer or transitioning or not Mini.Visible then return end
+        if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        pointer = input
+        origin = input.Position
+        local bounds = GUI.AbsoluteSize
+        originX = Mini.Position.X.Scale*bounds.X+Mini.Position.X.Offset
+        originY = Mini.Position.Y.Scale*bounds.Y+Mini.Position.Y.Offset
+        moved = false
+    end)
+    local function movePointer(input)
+        local delta = input.Position-origin
+        if not moved and Vector2.new(delta.X,delta.Y).Magnitude >= 7 then moved = true end
+        if moved then clampMini(originX+delta.X,originY+delta.Y) end
+    end
+    track(UIS.InputChanged:Connect(function(input)
+        if not pointer then return end
+        if input == pointer or (pointer.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
+            movePointer(input)
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(input)
+        if input ~= pointer then return end
+        movePointer(input)
+        local wasDrag = moved
+        pointer = nil
+        if not wasDrag and not transitioning and Mini.Visible and input.UserInputState ~= Enum.UserInputState.Cancel then
+            animateWindow(true)
+        end
+    end))
+    track(UIS.WindowFocusReleased:Connect(function() pointer = nil; moved = false end))
+    Mini.Activated:Connect(function(input)
+        if input and input.UserInputType == Enum.UserInputType.Gamepad1 and not transitioning then animateWindow(true) end
+    end)
+end
 -- Modal confirmation: the X never unloads without explicit confirmation.
 local confirmOverlay = Instance.new("TextButton")
 confirmOverlay.Name = "CloseConfirmation"
@@ -420,7 +473,7 @@ Content.Position = UDim2.fromOffset(132,62)
 Content.BackgroundTransparency = 1
 Content.Parent = Main
 
-local Categories = {"Movement","Troll","Tools","Visuals","Config"}
+local Categories = {"Movement","Troll","Tools","Visuals","Aim","Config"}
 local Pages = {}
 local Active = nil
 
@@ -497,97 +550,71 @@ local function registerSetting(parent, name, initial, setter)
     return entry
 end
 
-local function slider(parent, name, minimum, maximum, initial, callback, formatter)
+local function numberField(parent,name,minimum,maximum,initial,callback,formatter)
     local holder = glass(parent,UDim2.new(1,-4,0,64),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
     local label = Instance.new("TextLabel")
-    label.Position = UDim2.fromOffset(12,7)
-    label.Size = UDim2.new(1,-24,0,22)
+    label.Position = UDim2.fromOffset(12,3)
+    label.Size = UDim2.new(1,-24,0,21)
     label.BackgroundTransparency = 1
+    label.Text = name
     label.TextColor3 = Color3.new(1,1,1)
     label.Font = Enum.Font.GothamMedium
     label.TextSize = 13
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = holder
 
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1,-24,0,6)
-    bar.Position = UDim2.fromOffset(12,42)
-    bar.BackgroundColor3 = Color3.fromRGB(65,65,70)
-    bar.Parent = holder
-    corner(bar,5)
-
-    local fill = Instance.new("Frame")
-    fill.BackgroundColor3 = GREEN
-    fill.Size = UDim2.fromScale((initial-minimum)/(maximum-minimum),1)
-    fill.Parent = bar
-    corner(fill,5)
-
-    local knob = Instance.new("TextButton")
-    knob.Size = UDim2.fromOffset(15,15)
-    knob.AnchorPoint = Vector2.new(0.5,0.5)
-    knob.Position = UDim2.fromScale((initial-minimum)/(maximum-minimum),0.5)
-    knob.BackgroundColor3 = Color3.new(1,1,1)
-    knob.Text = ""
-    knob.Parent = bar
-    corner(knob,20)
+    local box = Instance.new("TextBox")
+    box.Name = "NumericInput"
+    box.Position = UDim2.fromOffset(12,25)
+    box.Size = UDim2.new(1,-24,0,34)
+    box.BackgroundColor3 = Color3.fromRGB(35,35,38)
+    box.BorderSizePixel = 0
+    box.TextColor3 = Color3.new(1,1,1)
+    box.PlaceholderColor3 = Color3.fromRGB(170,170,175)
+    box.PlaceholderText = tostring(minimum).." - "..tostring(maximum)
+    box.Font = Enum.Font.GothamMedium
+    box.TextSize = 14
+    box.ClearTextOnFocus = false
+    box.MultiLine = false
+    box.Parent = holder
+    corner(box,7)
+    stroke(box,0.82)
 
     local value = initial
     local entry
+    local function display(v)
+        -- Preserve the range sentinel in config storage; keep the field numeric.
+        if formatter and formatter(v) == "Unlimited" then return tostring(maximum) end
+        return tostring(v)
+    end
+    if formatter and formatter(maximum) == "Unlimited" then
+        label.Text = name.." ("..tostring(maximum).." = unlimited)"
+    end
     local function setValue(v)
+        if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then
+            box.Text = display(value)
+            return
+        end
         value = math.clamp(v,minimum,maximum)
-        local alpha = (value-minimum)/(maximum-minimum)
-        fill.Size = UDim2.fromScale(alpha,1)
-        knob.Position = UDim2.fromScale(alpha,0.5)
-        label.Text = name.."  |  "..(formatter and formatter(value) or string.format("%.1f",value))
+        box.Text = display(value)
         if entry then entry.value = value end
         callback(value)
     end
-
-    local function move(input)
-        local x = math.clamp(
-            (input.Position.X-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1
-        )
-        setValue(minimum+(maximum-minimum)*x)
-    end
-
-    -- A wide hit target makes sliders easier to use on touch screens.
-    local hit = Instance.new("TextButton")
-    hit.Size = UDim2.new(1,0,0,34)
-    hit.Position = UDim2.fromOffset(0,-14)
-    hit.BackgroundTransparency = 1
-    hit.Text = ""
-    hit.ZIndex = 4
-    hit.Parent = bar
-    local activeInput
-    local function begin(input)
-        if activeInput then return end
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            activeInput = input
-            parent.ScrollingEnabled = false
-            move(input)
-        end
-    end
-    hit.InputBegan:Connect(begin)
-    track(UIS.InputChanged:Connect(function(input)
-        if not activeInput then return end
-        if input == activeInput or (activeInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
-            move(input)
-        end
-    end))
-    track(UIS.InputEnded:Connect(function(input)
-        if input == activeInput then
-            activeInput = nil
-            parent.ScrollingEnabled = true
-        end
-    end))
-
-    label.Text = name.."  |  "..(formatter and formatter(initial) or tostring(initial))
-    entry = registerSetting(parent,name,initial,function(v)
-        if type(v)=="number" and v==v and math.abs(v)<math.huge then setValue(v) end
+    box.Text = display(initial)
+    box.Focused:Connect(function()
+        box.CursorPosition = #box.Text+1
+        box.SelectionStart = 1
     end)
+    box.FocusLost:Connect(function()
+        local raw = box.Text:match("^%s*(.-)%s*$")
+        local v = tonumber(raw)
+        if not v and formatter and formatter(maximum) == "Unlimited" and (raw:lower()=="unlimited" or raw:lower()=="inf") then v=maximum end
+        setValue(v)
+    end)
+    entry = registerSetting(parent,name,initial,setValue)
     return setValue
 end
 
@@ -893,9 +920,9 @@ do
 end
 
 section(movement,"SETTINGS")
-slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; if boundHum then updateMovement() end end)
-slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; if boundHum then updateMovement() end end)
-slider(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
+numberField(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; if boundHum then updateMovement() end end)
+numberField(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; if boundHum then updateMovement() end end)
+numberField(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
     if InfiniteJump and not Flying then
@@ -1442,15 +1469,180 @@ toggle(visuals,"Distance",true,function(v) V.distance=v end)
 toggle(visuals,"Health",true,function(v) V.health=v end)
 toggle(visuals,"Boxes",false,function(v) V.boxes=v end)
 colorSetting(visuals,"ESP Color",V.espColor,function(v) V.espColor=v; updateVisuals() end)
-slider(visuals,"ESP Range (studs)",25,1000,1000,function(v) V.espRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
+numberField(visuals,"ESP Range (studs)",25,1000,1000,function(v) V.espRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 section(visuals,"CHAMS")
 toggle(visuals,"Chams",false,function(v) V.chams=v; updateVisuals() end)
 toggle(visuals,"Chams through walls",true,function(v) V.chamsThrough=v end)
 colorSetting(visuals,"Chams Color",V.chamsColor,function(v) V.chamsColor=v; updateVisuals() end)
-slider(visuals,"Fill Opacity",0,1,0.35,function(v) V.fillOpacity=v end)
-slider(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
-slider(visuals,"Chams Range (studs)",25,1000,1000,function(v) V.chamsRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
+numberField(visuals,"Fill Opacity",0,1,0.35,function(v) V.fillOpacity=v end)
+numberField(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
+numberField(visuals,"Chams Range (studs)",25,1000,1000,function(v) V.chamsRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 
+
+-- Aim camera assist for permitted Roblox experiences. No automatic firing.
+do
+    local page = Pages.Aim
+    local A = {enabled=false, range=500, radius=150, smooth=5, part="Head", team=true, visible=true}
+    local locked
+    local function resetLock() locked=nil end
+    section(page,"AIM")
+    toggle(page,"Aimbot",false,function(v) A.enabled=v; resetLock() end)
+    numberField(page,"Lock Distance (studs)",1,10000,A.range,function(v) A.range=v; resetLock() end)
+    numberField(page,"Aim Radius (pixels)",10,2000,A.radius,function(v) A.radius=v; resetLock() end)
+    local options = {"Head","Upper Torso","Lower Torso","Humanoid Root","Left Arm","Right Arm","Left Leg","Right Leg"}
+    local parts = {
+        ["Head"]={"Head"}, ["Upper Torso"]={"UpperTorso","Torso"},
+        ["Lower Torso"]={"LowerTorso","Torso"}, ["Humanoid Root"]={"HumanoidRootPart"},
+        ["Left Arm"]={"LeftUpperArm","Left Arm"}, ["Right Arm"]={"RightUpperArm","Right Arm"},
+        ["Left Leg"]={"LeftUpperLeg","Left Leg"}, ["Right Leg"]={"RightUpperLeg","Right Leg"}
+    }
+    local picker=makeButton(page,"",UDim2.new(1,-4,0,42),UDim2.new()); order(page,picker)
+    local caption=dropdownCaption(picker,"Body Part: "..A.part)
+    local list=Instance.new("ScrollingFrame")
+    list.Size=UDim2.new(1,-4,0,112)
+    list.BackgroundColor3=Color3.fromRGB(21,22,24)
+    list.BorderSizePixel=0; list.ScrollBarThickness=3; list.ScrollBarImageColor3=GREEN
+    list.ScrollingDirection=Enum.ScrollingDirection.Y
+    list.AutomaticCanvasSize=Enum.AutomaticSize.Y; list.CanvasSize=UDim2.new()
+    list.ClipsDescendants=true; list.Visible=false; list.Parent=page
+    corner(list,9); order(page,list)
+    local pad=Instance.new("UIPadding",list)
+    pad.PaddingLeft=UDim.new(0,4); pad.PaddingRight=UDim.new(0,7)
+    pad.PaddingTop=UDim.new(0,4); pad.PaddingBottom=UDim.new(0,4)
+    local layout=Instance.new("UIListLayout",list)
+    layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,4)
+    local partEntry
+    local function showList(v)
+        list.Visible=v; caption("Body Part: "..A.part,v)
+    end
+    local function choose(v)
+        if not parts[v] then return end
+        A.part=v; partEntry.value=v; resetLock(); showList(false)
+    end
+    partEntry=registerSetting(page,"Body Part",A.part,choose)
+    for i,name in ipairs(options) do
+        local row=makeButton(list,name,UDim2.new(1,0,0,34),UDim2.new())
+        row.LayoutOrder=i; row.Activated:Connect(function() choose(name) end)
+    end
+    picker.Activated:Connect(function()
+        if not list.Visible then list.CanvasPosition=Vector2.zero end
+        showList(not list.Visible)
+    end)
+
+    -- Dedicated smoothness slider: 1 is immediate, 30 is most gradual.
+    local holder=glass(page,UDim2.new(1,-4,0,64),UDim2.new())
+    holder.BackgroundTransparency=0.25; order(page,holder)
+    local label=Instance.new("TextLabel",holder)
+    label.Position=UDim2.fromOffset(12,3); label.Size=UDim2.new(1,-24,0,22)
+    label.BackgroundTransparency=1; label.TextColor3=Color3.new(1,1,1)
+    label.Font=Enum.Font.GothamMedium; label.TextSize=13; label.TextXAlignment=Enum.TextXAlignment.Left
+    local bar=Instance.new("Frame",holder)
+    bar.Position=UDim2.fromOffset(20,39); bar.Size=UDim2.new(1,-40,0,6)
+    bar.BackgroundColor3=Color3.fromRGB(54,54,59); bar.BorderSizePixel=0; corner(bar,3)
+    local fill=Instance.new("Frame",bar)
+    fill.BackgroundColor3=GREEN; fill.BorderSizePixel=0; corner(fill,3)
+    local knob=Instance.new("Frame",bar)
+    knob.AnchorPoint=Vector2.new(0.5,0.5); knob.Size=UDim2.fromOffset(18,18)
+    knob.BackgroundColor3=Color3.fromRGB(242,246,244); knob.BorderSizePixel=0; corner(knob,9)
+    local hit=Instance.new("TextButton",holder)
+    hit.Position=UDim2.fromOffset(8,25); hit.Size=UDim2.new(1,-16,0,34)
+    hit.BackgroundTransparency=1; hit.Text=""; hit.AutoButtonColor=false; hit.ZIndex=3
+    local smoothEntry
+    local function setSmooth(v)
+        if type(v)~="number" or v~=v or math.abs(v)==math.huge then return end
+        A.smooth=math.clamp(math.floor(v+0.5),1,30)
+        local fraction=(A.smooth-1)/29
+        fill.Size=UDim2.fromScale(fraction,1); knob.Position=UDim2.fromScale(fraction,0.5)
+        label.Text="Smoothness: "..A.smooth..(A.smooth==1 and " (Instant)" or "")
+        if smoothEntry then smoothEntry.value=A.smooth end
+    end
+    smoothEntry=registerSetting(page,"Smoothness",A.smooth,setSmooth); setSmooth(A.smooth)
+    local pointer
+    local function endDrag()
+        if pointer then pointer=nil; page.ScrollingEnabled=true end
+    end
+    local function move(input)
+        if bar.AbsoluteSize.X<=0 then return end
+        local fraction=math.clamp((input.Position.X-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1)
+        setSmooth(1+29*fraction)
+    end
+    hit.InputBegan:Connect(function(input)
+        if pointer or (input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1) then return end
+        pointer=input; page.ScrollingEnabled=false; move(input)
+    end)
+    track(UIS.InputChanged:Connect(function(input)
+        if pointer and (input==pointer or (pointer.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then move(input) end
+    end))
+    track(UIS.InputEnded:Connect(function(input)
+        if input==pointer then endDrag() end
+    end))
+    track(UIS.WindowFocusReleased:Connect(endDrag))
+    track(page:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not page.Visible then endDrag(); showList(false) end
+    end))
+    track(Main:GetPropertyChangedSignal("Visible"):Connect(function() if not Main.Visible then endDrag() end end))
+    toggle(page,"Team Check",true,function(v) A.team=v; resetLock() end)
+    toggle(page,"Visibility Check",true,function(v) A.visible=v; resetLock() end)
+
+    local function candidate(p,cam,origin,center,rayParams)
+        if p==Player or not p.Parent then return end
+        if A.team and not Player.Neutral and not p.Neutral and Player.Team and Player.Team==p.Team then return end
+        local char=p.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health<=0 then return end
+        local part
+        for _,name in ipairs(parts[A.part]) do
+            local obj=char:FindFirstChild(name)
+            if obj and obj:IsA("BasePart") then part=obj; break end
+        end
+        if not part or (part.Position-origin).Magnitude>A.range then return end
+        local projected,onScreen=cam:WorldToViewportPoint(part.Position)
+        if not onScreen or projected.Z<=0 then return end
+        local dist=(Vector2.new(projected.X,projected.Y)-center).Magnitude
+        if dist>A.radius then return end
+        if A.visible then
+            local start=cam.CFrame.Position
+            local result=workspace:Raycast(start,part.Position-start,rayParams)
+            if result and not result.Instance:IsDescendantOf(char) then return end
+        end
+        return part,dist
+    end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude; params.IgnoreWater=true
+    local binding="XLCentAimCamera"
+    RunService:BindToRenderStep(binding,Enum.RenderPriority.Camera.Value+1,function(dt)
+        if closed or not A.enabled or UIS:GetFocusedTextBox() then resetLock(); return end
+        local cam=workspace.CurrentCamera
+        local character=Player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid=character and character:FindFirstChildOfClass("Humanoid")
+        if not cam or not root or not humanoid or humanoid.Health<=0 or cam.CameraType==Enum.CameraType.Scriptable then resetLock(); return end
+        params.FilterDescendantsInstances={character}
+        local center=cam.ViewportSize/2
+        local target=locked and candidate(locked,cam,root.Position,center,params)
+        if not target then
+            locked=nil
+            local best=math.huge
+            for _,p in ipairs(Players:GetPlayers()) do
+                local part,dist=candidate(p,cam,root.Position,center,params)
+                if part and dist<best then target=part; best=dist; locked=p end
+            end
+        end
+        if not target then return end
+        local pos=cam.CFrame.Position
+        local delta=target.Position-pos
+        if delta.Magnitude<0.001 then return end
+        local up=Vector3.yAxis
+        if math.abs(delta.Unit:Dot(up))>0.999 then up=Vector3.xAxis end
+        local desired=CFrame.lookAt(pos,target.Position,up)
+        local alpha=A.smooth==1 and 1 or 1-(1-1/A.smooth)^math.max(0,dt*60)
+        cam.CFrame=cam.CFrame:Lerp(desired,alpha)
+    end)
+    GUI.Destroying:Connect(function()
+        A.enabled=false; resetLock(); endDrag(); RunService:UnbindFromRenderStep(binding)
+    end)
+    track(Player.CharacterRemoving:Connect(resetLock))
+end
 
 -- Named local configuration profiles. No network calls or executable config data.
 do
@@ -1634,7 +1826,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.12.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.14.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
