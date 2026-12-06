@@ -40,8 +40,6 @@ Only one Lua file is required. No server companion is needed.
 
 ## Compatibility
 
-- Intended for your own experiences or explicitly authorized testing.
-- Features are client-side; server replication is not guaranteed.
 - Live games may override local movement settings.
 - Visual range is limited by Roblox streaming and rendering.
 - Persistent config storage requires compatible local filesystem APIs; standard Roblox LocalScripts do not provide these APIs.
