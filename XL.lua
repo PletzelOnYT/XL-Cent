@@ -1,8 +1,7 @@
-
 -- XL Cent
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
--- Flight assets are from the supplied reference and may require owner permissions.
+-- Camera-relative flight and server-authorized touch fling.
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
@@ -14,26 +13,21 @@ local Player = Players.LocalPlayer
 
 local Speed = 1
 local Jump = 1
-local FlySpeed = 50
+local FlySpeed = 45
 local Flying = false
 local Noclip = false
 local InfiniteJump = false
-local Spinning = false
+local FlingEnabled = false
 local connections = {}
-
 local function track(connection)
     table.insert(connections, connection)
     return connection
 end
-
 local cleanup
 local controls
 local controlsModule = Player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule", 5)
-
 if controlsModule then
-    local ok, result = pcall(function()
-        return require(controlsModule):GetControls()
-    end)
+    local ok, result = pcall(function() return require(controlsModule):GetControls() end)
     if ok then controls = result end
 end
 
@@ -54,10 +48,12 @@ local function updateMovement()
     hum.JumpPower = 50 * Jump
 end
 
+
 local GUI = Instance.new("ScreenGui")
 GUI.Name = "XLCent"
 GUI.ResetOnSpawn = false
 GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
 GUI.Parent = Player:WaitForChild("PlayerGui")
 
 local function corner(obj, radius)
@@ -89,13 +85,12 @@ end
 
 local Main = Instance.new("CanvasGroup")
 Main.Name = "Main"
-Main.Size = UDim2.fromOffset(570,390)
+Main.Size = UDim2.fromOffset(490,340)
 Main.BackgroundColor3 = Color3.fromRGB(15,15,17)
 Main.BackgroundTransparency = 0.12
 Main.BorderSizePixel = 0
 Main.GroupTransparency = 1
 Main.Parent = GUI
-
 corner(Main,14)
 stroke(Main)
 
@@ -118,6 +113,7 @@ Title.TextSize = 17
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = Top
 
+local GREEN = Color3.fromRGB(38,172,105)
 local function makeButton(parent, text, size, position)
     local b = Instance.new("TextButton")
     b.Size = size
@@ -128,144 +124,118 @@ local function makeButton(parent, text, size, position)
     b.TextColor3 = Color3.new(1,1,1)
     b.Font = Enum.Font.GothamMedium
     b.TextSize = 13
-    b.AutoButtonColor = true
+    b.AutoButtonColor = false
+    b.BorderSizePixel = 0
     b.Parent = parent
     corner(b,9)
+    stroke(b,0.88)
+    local pressScale = Instance.new("UIScale",b)
+    local function pop(v)
+        TweenService:Create(pressScale,TweenInfo.new(0.14,Enum.EasingStyle.Quad),{Scale=v}):Play()
+    end
+    b.MouseButton1Down:Connect(function() pop(0.95) end)
+    b.MouseButton1Up:Connect(function() pop(1) end)
+    b.MouseLeave:Connect(function() pop(1) end)
     return b
 end
 
 local Minimize = makeButton(
-    Top,"—",UDim2.fromOffset(35,32),
-    UDim2.new(1,-83,0,11)
+    Top,"—",UDim2.fromOffset(35,32),UDim2.new(1,-83,0,11)
 )
 
 local Close = makeButton(
-    Top,"×",UDim2.fromOffset(35,32),
-    UDim2.new(1,-42,0,11)
+    Top,"×",UDim2.fromOffset(35,32),UDim2.new(1,-42,0,11)
 )
 
 local Mini = Instance.new("TextButton")
-Mini.Size = UDim2.fromOffset(58,58)
-Mini.Position = UDim2.new(0,30,0.5,-29)
-Mini.BackgroundColor3 = Color3.fromRGB(236,115,169)
+Mini.Size = UDim2.fromOffset(40,40)
+Mini.Position = UDim2.new(0,14,0.5,-20)
+Mini.BackgroundColor3 = GREEN
 Mini.BackgroundTransparency = 0.08
 Mini.Text = "XL"
 Mini.TextColor3 = Color3.new(1,1,1)
 Mini.Font = Enum.Font.GothamBold
-Mini.TextSize = 17
+Mini.TextSize = 15
 Mini.Visible = false
 Mini.Parent = GUI
-
-corner(Mini,14)
+corner(Mini,10)
 stroke(Mini,0.35)
-
--- Opening and closing animation
+-- Upload a logo in Roblox Creator Dashboard and paste its asset ID below.
+local LOGO_IMAGE = "" -- e.g. "rbxassetid://YOUR_ASSET_ID"
+if LOGO_IMAGE ~= "" then
+    Mini.Text = ""
+    local logo = Instance.new("ImageLabel",Mini)
+    logo.BackgroundTransparency = 1
+    logo.Size = UDim2.new(1,-8,1,-8)
+    logo.Position = UDim2.fromOffset(4,4)
+    logo.ScaleType = Enum.ScaleType.Fit
+    logo.Image = LOGO_IMAGE
+end
 
 local windowPosition = Main.Position
-local windowTween
+local windowTween, scaleTween
 local transitionId = 0
 local transitioning = false
-
+local scale = Instance.new("UIScale",Main)
+local fitScale = 1
+local lastViewport
+local function resize()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local v = cam.ViewportSize
+    if v == lastViewport then return end
+    lastViewport = v
+    local touch = UIS.TouchEnabled and not UIS.KeyboardEnabled
+    fitScale = math.max(0.2,math.min(touch and 0.88 or 1,(v.X-44)/490,(v.Y-54)/340))
+    if not transitioning then scale.Scale = fitScale end
+    local x = math.max(0,(v.X-490*fitScale)/2-8)
+    local y = math.max(0,(v.Y-340*fitScale)/2-8)
+    windowPosition = UDim2.new(0.5,math.clamp(windowPosition.X.Offset,-x,x),0.5,math.clamp(windowPosition.Y.Offset,-y,y))
+    if not transitioning then Main.Position = windowPosition end
+end
+resize()
 local function animateWindow(open)
     transitionId += 1
     local id = transitionId
-
-    if windowTween then
-        windowTween:Cancel()
-    end
-
-    if not open and Main.Visible and not transitioning then
-        windowPosition = Main.Position
-    end
-
+    if windowTween then windowTween:Cancel() end
+    if scaleTween then scaleTween:Cancel() end
+    if not open and Main.Visible and not transitioning then windowPosition = Main.Position end
     transitioning = true
-    local offset = UDim2.fromOffset(0,18)
-
+    local offset = UDim2.fromOffset(0,22)
     if open then
         Mini.Visible = false
         Main.Visible = true
         Main.Position = windowPosition + offset
         Main.GroupTransparency = 1
-    else
-        Mini.Visible = true
+        scale.Scale = fitScale * 0.90
     end
-
-    windowTween = TweenService:Create(
-        Main,
-        TweenInfo.new(
-            open and 0.30 or 0.20,
-            Enum.EasingStyle.Quart,
-            Enum.EasingDirection.Out
-        ),
-        {
-            Position = open and windowPosition or windowPosition + offset,
-            GroupTransparency = open and 0 or 1
-        }
-    )
-
+    local info = TweenInfo.new(open and 0.34 or 0.19,Enum.EasingStyle.Quint,open and Enum.EasingDirection.Out or Enum.EasingDirection.In)
+    windowTween = TweenService:Create(Main,info,{Position=open and windowPosition or windowPosition+offset,GroupTransparency=open and 0 or 1})
+    scaleTween = TweenService:Create(scale,info,{Scale=open and fitScale or fitScale*0.93})
     windowTween.Completed:Once(function(state)
-        if id ~= transitionId or state ~= Enum.PlaybackState.Completed then
-            return
-        end
-
+        if id ~= transitionId or state ~= Enum.PlaybackState.Completed then return end
         transitioning = false
         Main.Visible = open
-
-        if not open then
-            Main.Position = windowPosition
-        end
+        Mini.Visible = not open
+        Main.Position = windowPosition
+        scale.Scale = fitScale
     end)
-
-    windowTween:Play()
+    windowTween:Play(); scaleTween:Play()
 end
-
-Minimize.Activated:Connect(function()
-    animateWindow(false)
-end)
-
-Mini.Activated:Connect(function()
-    animateWindow(true)
-end)
-
+Minimize.Activated:Connect(function() if not transitioning then animateWindow(false) end end)
+Mini.Activated:Connect(function() if not transitioning then animateWindow(true) end end)
 Close.Activated:Connect(function()
     if cleanup then cleanup() end
     GUI:Destroy()
 end)
-
--- Responsive GUI scaling
-
-local scale = Instance.new("UIScale")
-scale.Parent = Main
-
-local function resize()
-    local cam = workspace.CurrentCamera
-
-    if cam then
-        local v = cam.ViewportSize
-
-        scale.Scale = math.min(
-            1,
-            math.max(
-                0.25,
-                math.min((v.X-24)/570,(v.Y-32)/390)
-            )
-        )
-    end
-end
-
-resize()
-
--- Window dragging
 
 local dragging = false
 local dragStart, startPos, dragInput
 
 Top.InputBegan:Connect(function(input)
     if transitioning then return end
-
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
-
         dragging = true
         dragInput = input
         dragStart = input.Position
@@ -275,19 +245,15 @@ end)
 
 track(UIS.InputChanged:Connect(function(input)
     if dragging and dragInput and (
-        (dragInput.UserInputType == Enum.UserInputType.MouseButton1
-        and input.UserInputType == Enum.UserInputType.MouseMovement)
+        (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)
         or input == dragInput
     ) then
-
         local delta = input.Position - dragStart
-
-        Main.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + delta.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + delta.Y
-        )
+        local v = workspace.CurrentCamera.ViewportSize
+        local x = math.max(0,(v.X-490*fitScale)/2-8)
+        local y = math.max(0,(v.Y-340*fitScale)/2-8)
+        Main.Position = UDim2.new(0.5,math.clamp(startPos.X.Offset+delta.X,-x,x),0.5,math.clamp(startPos.Y.Offset+delta.Y,-y,y))
+        windowPosition = Main.Position
     end
 end))
 
@@ -298,17 +264,15 @@ track(UIS.InputEnded:Connect(function(input)
     end
 end))
 
--- Sidebar and pages
-
 local Sidebar = Instance.new("Frame")
-Sidebar.Size = UDim2.new(0,145,1,-70)
+Sidebar.Size = UDim2.new(0,115,1,-70)
 Sidebar.Position = UDim2.fromOffset(12,58)
 Sidebar.BackgroundTransparency = 1
 Sidebar.Parent = Main
 
 local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1,-175,1,-75)
-Content.Position = UDim2.fromOffset(160,62)
+Content.Size = UDim2.new(1,-145,1,-75)
+Content.Position = UDim2.fromOffset(130,62)
 Content.BackgroundTransparency = 1
 Content.Parent = Main
 
@@ -336,8 +300,7 @@ for i,name in ipairs(Categories) do
     Pages[name] = page
 
     local tab = makeButton(
-        Sidebar,
-        name,
+        Sidebar,name,
         UDim2.new(1,-5,0,40),
         UDim2.fromOffset(0,(i-1)*49)
     )
@@ -346,20 +309,17 @@ for i,name in ipairs(Categories) do
         for n,p in pairs(Pages) do
             p.Visible = n == name
         end
-
         for _,v in ipairs(Sidebar:GetChildren()) do
             if v:IsA("TextButton") then
                 v.BackgroundColor3 = Color3.fromRGB(35,35,38)
             end
         end
-
-        tab.BackgroundColor3 = Color3.fromRGB(85,85,90)
+        tab.BackgroundColor3 = Color3.fromRGB(28,105,66)
         Active = name
     end)
 end
 
 local orders = {}
-
 local function order(parent, obj)
     orders[parent] = (orders[parent] or 0) + 1
     obj.LayoutOrder = orders[parent]
@@ -375,19 +335,11 @@ local function section(parent, name)
     label.TextSize = 14
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = parent
-
     order(parent,label)
 end
 
--- Mobile-friendly sliders
-
 local function slider(parent, name, minimum, maximum, initial, callback)
-    local holder = glass(
-        parent,
-        UDim2.new(1,-8,0,72),
-        UDim2.new()
-    )
-
+    local holder = glass(parent,UDim2.new(1,-8,0,72),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
@@ -406,53 +358,41 @@ local function slider(parent, name, minimum, maximum, initial, callback)
     bar.Position = UDim2.fromOffset(12,48)
     bar.BackgroundColor3 = Color3.fromRGB(65,65,70)
     bar.Parent = holder
-
     corner(bar,5)
 
     local fill = Instance.new("Frame")
-    fill.BackgroundColor3 = Color3.new(1,1,1)
-    fill.Size = UDim2.fromScale(
-        (initial-minimum)/(maximum-minimum),1
-    )
+    fill.BackgroundColor3 = GREEN
+    fill.Size = UDim2.fromScale((initial-minimum)/(maximum-minimum),1)
     fill.Parent = bar
-
     corner(fill,5)
 
     local knob = Instance.new("TextButton")
     knob.Size = UDim2.fromOffset(15,15)
     knob.AnchorPoint = Vector2.new(0.5,0.5)
-    knob.Position = UDim2.fromScale(
-        (initial-minimum)/(maximum-minimum),0.5
-    )
+    knob.Position = UDim2.fromScale((initial-minimum)/(maximum-minimum),0.5)
     knob.BackgroundColor3 = Color3.new(1,1,1)
     knob.Text = ""
     knob.Parent = bar
-
     corner(knob,20)
 
     local value = initial
-
     local function setValue(v)
         value = math.clamp(v,minimum,maximum)
         local alpha = (value-minimum)/(maximum-minimum)
-
         fill.Size = UDim2.fromScale(alpha,1)
         knob.Position = UDim2.fromScale(alpha,0.5)
         label.Text = name.."  |  "..string.format("%.1f",value)
-
         callback(value)
     end
 
     local function move(input)
         local x = math.clamp(
-            (input.Position.X-bar.AbsolutePosition.X)
-            /bar.AbsoluteSize.X,
-            0,1
+            (input.Position.X-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1
         )
-
         setValue(minimum+(maximum-minimum)*x)
     end
 
+    -- A wide hit target makes sliders easier to use on touch screens.
     local hit = Instance.new("TextButton")
     hit.Size = UDim2.new(1,0,0,34)
     hit.Position = UDim2.fromOffset(0,-14)
@@ -460,34 +400,22 @@ local function slider(parent, name, minimum, maximum, initial, callback)
     hit.Text = ""
     hit.ZIndex = 4
     hit.Parent = bar
-
     local activeInput
-
     local function begin(input)
         if activeInput then return end
-
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             activeInput = input
             parent.ScrollingEnabled = false
             move(input)
         end
     end
-
     hit.InputBegan:Connect(begin)
-
     track(UIS.InputChanged:Connect(function(input)
         if not activeInput then return end
-
-        if input == activeInput or (
-            activeInput.UserInputType == Enum.UserInputType.MouseButton1
-            and input.UserInputType == Enum.UserInputType.MouseMovement
-        ) then
+        if input == activeInput or (activeInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement) then
             move(input)
         end
     end))
-
     track(UIS.InputEnded:Connect(function(input)
         if input == activeInput then
             activeInput = nil
@@ -496,19 +424,11 @@ local function slider(parent, name, minimum, maximum, initial, callback)
     end))
 
     label.Text = name.."  |  "..initial
-
     return setValue
 end
 
--- Toggle buttons
-
 local function toggle(parent,name,initial,callback)
-    local holder = glass(
-        parent,
-        UDim2.new(1,-8,0,48),
-        UDim2.new()
-    )
-
+    local holder = glass(parent,UDim2.new(1,-8,0,48),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
@@ -524,224 +444,65 @@ local function toggle(parent,name,initial,callback)
     label.Parent = holder
 
     local enabled = initial
-
-    local button = makeButton(
-        holder,
-        enabled and "ON" or "OFF",
-        UDim2.fromOffset(48,28),
-        UDim2.new(1,-60,0.5,-14)
-    )
-
-    button.BackgroundColor3 = enabled
-        and Color3.fromRGB(100,100,105)
-        or Color3.fromRGB(35,35,38)
-
-    button.Activated:Connect(function()
-        enabled = not enabled
-
-        button.Text = enabled and "ON" or "OFF"
-
-        button.BackgroundColor3 = enabled
-            and Color3.fromRGB(100,100,105)
-            or Color3.fromRGB(35,35,38)
-
-        callback(enabled)
-    end)
+    local button = makeButton(holder,"",UDim2.fromOffset(48,26),UDim2.new(1,-60,0.5,-13))
+    corner(button,13)
+    local knob = Instance.new("Frame",button)
+    knob.Size = UDim2.fromOffset(18,18)
+    knob.Position = UDim2.fromOffset(4,4)
+    knob.BackgroundColor3 = Color3.fromRGB(242,246,244)
+    knob.BorderSizePixel = 0
+    corner(knob,9)
+    local function set(v,notify)
+        enabled = v
+        TweenService:Create(button,TweenInfo.new(0.18),{BackgroundColor3=v and GREEN or Color3.fromRGB(54,54,59)}):Play()
+        TweenService:Create(knob,TweenInfo.new(0.2,Enum.EasingStyle.Quart),{Position=UDim2.fromOffset(v and 26 or 4,4)}):Play()
+        if notify then callback(v) end
+    end
+    set(initial,false)
+    button.Activated:Connect(function() set(not enabled,true) end)
+    return set
 end
 
--- Movement and flight physics
-
+-- Runtime physics state. Constraints are created on the current character and
+-- removed when the corresponding feature is disabled or the character changes.
 local boundCharacter, boundHum, boundRoot
 local original, collisionStates = nil, {}
-local attachment, lift, facing, spin
-local idleTrack, moveTrack, windSound
-local flyingAnimation = nil
-
-local FLIGHT_ANIMS = {
-    R15 = {
-        idle = "rbxassetid://77529400769588",
-        move = "rbxassetid://132105268936736"
-    },
-    R6 = {
-        idle = "rbxassetid://83451170384745",
-        move = "rbxassetid://100590141246788"
-    },
-}
-
-local WIND_SFX = "rbxassetid://93035214379043"
-
-local function stopFlightEffects()
-    for _,track in pairs({
-        idle = idleTrack,
-        move = moveTrack
-    }) do
-        pcall(function()
-            track:Stop(0.12)
-            track:Destroy()
-        end)
-    end
-
-    idleTrack = nil
-    moveTrack = nil
-    flyingAnimation = nil
-
-    if windSound then
-        windSound:Destroy()
-        windSound = nil
-    end
-end
-
-local function loadFlightEffects(hum, root)
-    local animator = hum:FindFirstChildOfClass("Animator")
-
-    local ids = FLIGHT_ANIMS[
-        hum.RigType == Enum.HumanoidRigType.R6
-        and "R6" or "R15"
-    ]
-
-    local function load(id)
-        if not animator then return nil end
-
-        local anim = Instance.new("Animation")
-        anim.AnimationId = id
-
-        local ok, result = pcall(function()
-            return animator:LoadAnimation(anim)
-        end)
-
-        anim:Destroy()
-
-        if not ok then
-            warn("[XL Cent] Flight animation unavailable: " .. id)
-            return nil
-        end
-
-        result.Priority = Enum.AnimationPriority.Action
-        result.Looped = true
-
-        return result
-    end
-
-    idleTrack = load(ids.idle)
-    moveTrack = load(ids.move)
-
-    windSound = Instance.new("Sound")
-    windSound.Name = "XLFlightWind"
-    windSound.SoundId = WIND_SFX
-    windSound.Looped = true
-    windSound.Volume = 1.2
-    windSound.Parent = root
-end
-
-local function updateFlightEffects(moving)
-    if flyingAnimation == moving then return end
-
-    flyingAnimation = moving
-
-    local desired, other
-
-    if moving then
-        desired, other = moveTrack, idleTrack
-    else
-        desired, other = idleTrack, moveTrack
-    end
-
-    if other then
-        pcall(function()
-            other:Stop(0.15)
-        end)
-    end
-
-    if desired then
-        pcall(function()
-            desired:Play(0.15)
-        end)
-    end
-
-    if windSound then
-        if moving then
-            windSound:Play()
-        else
-            windSound:Stop()
-        end
-    end
-end
-
-local flightWasActive, spinWasActive = false, false
-local upInput, downInput
+local attachment, lift, facing
+local flightWasActive = false
 local closed = false
-
--- Mobile flight controls
-
-local touchFly = Instance.new("Frame")
-touchFly.Name = "FlightTouchControls"
-touchFly.AnchorPoint = Vector2.new(1,0.5)
-touchFly.Position = UDim2.new(1,-18,0.5,0)
-touchFly.Size = UDim2.fromOffset(66,112)
-touchFly.BackgroundTransparency = 1
-touchFly.Visible = false
-touchFly.Parent = GUI
-
-local up = makeButton(
-    touchFly,"UP",
-    UDim2.fromOffset(66,50),
-    UDim2.fromOffset(0,0)
-)
-
-local down = makeButton(
-    touchFly,"DOWN",
-    UDim2.fromOffset(66,50),
-    UDim2.fromOffset(0,62)
-)
-
-local function isPress(input)
-    return input.UserInputType == Enum.UserInputType.Touch
-        or input.UserInputType == Enum.UserInputType.MouseButton1
+local smoothedVelocity = Vector3.zero
+local smoothedRotation
+local animConnection
+local groundParams = RaycastParams.new()
+groundParams.FilterType = Enum.RaycastFilterType.Exclude
+local function stopFlightEffects()
+    if animConnection then animConnection:Disconnect(); animConnection = nil end
+    smoothedVelocity = Vector3.zero
+    smoothedRotation = nil
 end
-
-up.InputBegan:Connect(function(input)
-    if isPress(input) then upInput = input end
-end)
-
-down.InputBegan:Connect(function(input)
-    if isPress(input) then downInput = input end
-end)
-
-track(UIS.InputEnded:Connect(function(input)
-    if input == upInput then upInput = nil end
-    if input == downInput then downInput = nil end
-end))
-
-track(UIS.WindowFocusReleased:Connect(function()
-    upInput, downInput = nil, nil
-end))
+local function suppressFlightAnimations(hum)
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    for _,t in ipairs(animator:GetPlayingAnimationTracks()) do t:Stop(0.15) end
+    animConnection = animator.AnimationPlayed:Connect(function(t)
+        if Flying then t:Stop(0) end
+    end)
+end
 
 local function destroy(obj)
     if obj then obj:Destroy() end
 end
-
 local function restoreCollisions()
     for part,value in pairs(collisionStates) do
-        if part.Parent then
-            part.CanCollide = value
-        end
+        if part.Parent then part.CanCollide = value end
     end
-
     table.clear(collisionStates)
 end
-
 local function detach()
     stopFlightEffects()
-
-    destroy(lift)
-    destroy(facing)
-    destroy(spin)
-    destroy(attachment)
-
-    lift, facing, spin, attachment = nil,nil,nil,nil
-
+    destroy(lift); destroy(facing); destroy(attachment)
+    lift, facing, attachment = nil,nil,nil
     restoreCollisions()
-
     if boundHum and boundHum.Parent and original then
         boundHum.AutoRotate = original.AutoRotate
         boundHum.PlatformStand = original.PlatformStand
@@ -749,269 +510,123 @@ local function detach()
         boundHum.JumpPower = original.JumpPower
         boundHum.JumpHeight = original.JumpHeight
         boundHum.UseJumpPower = original.UseJumpPower
-
         if flightWasActive and not original.PlatformStand then
-            boundHum:ChangeState(
-                Enum.HumanoidStateType.GettingUp
-            )
+            boundHum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
     end
-
     if boundRoot and boundRoot.Parent then
-        if flightWasActive then
-            boundRoot.AssemblyLinearVelocity = Vector3.zero
-        end
-
-        if spinWasActive then
-            boundRoot.AssemblyAngularVelocity = Vector3.zero
-        end
+        if flightWasActive then boundRoot.AssemblyLinearVelocity = Vector3.zero end
     end
-
-    flightWasActive, spinWasActive = false,false
-
-    boundCharacter, boundHum, boundRoot, original =
-        nil,nil,nil,nil
+    flightWasActive = false
+    boundCharacter, boundHum, boundRoot, original = nil,nil,nil,nil
 end
-
 local function bindCharacter()
     local char = getCharacter()
     local hum = getHumanoid()
     local root = char and char:FindFirstChild("HumanoidRootPart")
-
-    if char == boundCharacter
-        and hum == boundHum
-        and root == boundRoot
-        and hum
-        and hum.Health > 0 then
-
-        return hum,root
-    end
-
+    if char == boundCharacter and hum == boundHum and root == boundRoot and hum and hum.Health > 0 then return hum,root end
     detach()
-
-    if not char or not hum or not root or hum.Health <= 0 then
-        return nil,nil
-    end
-
-    boundCharacter = char
-    boundHum = hum
-    boundRoot = root
-
-    original = {
-        AutoRotate = hum.AutoRotate,
-        PlatformStand = hum.PlatformStand,
-        WalkSpeed = hum.WalkSpeed,
-        JumpPower = hum.JumpPower,
-        JumpHeight = hum.JumpHeight,
-        UseJumpPower = hum.UseJumpPower
-    }
-
+    if not char or not hum or not root or hum.Health <= 0 then return nil,nil end
+    boundCharacter, boundHum, boundRoot = char,hum,root
+    original = {AutoRotate=hum.AutoRotate,PlatformStand=hum.PlatformStand,WalkSpeed=hum.WalkSpeed,
+        JumpPower=hum.JumpPower,JumpHeight=hum.JumpHeight,UseJumpPower=hum.UseJumpPower}
     updateMovement()
-
     return hum,root
 end
-
 local function getAttachment(root)
     if not attachment then
         attachment = Instance.new("Attachment")
         attachment.Name = "ECMovementAttachment"
         attachment.Parent = root
     end
-
     return attachment
 end
-
--- Camera-relative movement.
--- Uses the default Roblox joystick on mobile.
-
-local function flightDirection(hum)
-    if UIS:GetFocusedTextBox() then
-        return Vector3.zero
-    end
-
-    local cam = workspace.CurrentCamera
-
+local function flightAxes(hum,cf)
+    if UIS:GetFocusedTextBox() then return 0,0,0 end
+    local move
     if not controls then
         local scripts = Player:FindFirstChild("PlayerScripts")
         local module = scripts and scripts:FindFirstChild("PlayerModule")
-
-        if module then
-            pcall(function()
-                controls = require(module):GetControls()
-            end)
-        end
+        if module then pcall(function() controls = require(module):GetControls() end) end
     end
-
-    local move
-
     if controls then
-        local ok, result = pcall(function()
-            return controls:GetMoveVector()
-        end)
-
-        if ok and typeof(result) == "Vector3" then
-            move = result
-        end
+        local ok, result = pcall(function() return controls:GetMoveVector() end)
+        if ok and typeof(result)=="Vector3" then move=result end
     end
-
-    if not move then
-        local x =
-            (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0)
-            - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
-
-        local z =
-            (UIS:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
-            - (UIS:IsKeyDown(Enum.KeyCode.W) and 1 or 0)
-
-        move = Vector3.new(x,0,z)
+    local forward,side
+    if move then
+        forward,side = -move.Z,move.X
+    else
+        local flat = Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
+        flat = flat.Magnitude > 0.001 and flat.Unit or Vector3.new(0,0,-1)
+        local right = flat:Cross(Vector3.yAxis)
+        forward,side = hum.MoveDirection:Dot(flat),hum.MoveDirection:Dot(right)
     end
-
-    local dir = cam and (
-        cam.CFrame.RightVector * move.X
-        - cam.CFrame.LookVector * move.Z
-    ) or hum.MoveDirection
-
-    local vertical =
-        (upInput or UIS:IsKeyDown(Enum.KeyCode.Space))
-        and 1 or 0
-
-    if downInput or UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
-        vertical -= 1
-    end
-
-    dir += Vector3.yAxis * vertical
-
-    if dir.Magnitude > 1 then
-        dir = dir.Unit
-    end
-
-    return dir.Magnitude > 0.01 and dir or Vector3.zero
+    local vertical = (UIS:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 1 or 0)
+    return forward,side,vertical
 end
-
-local function updatePhysics()
+local function updatePhysics(dt)
     local hum,root = bindCharacter()
-
-    touchFly.Visible = Flying and UIS.TouchEnabled
-
-    if not hum or not root or hum.Health <= 0 then
-        return
-    end
-
-    if Flying or Spinning then
-        hum.AutoRotate = false
-    elseif flightWasActive or spinWasActive then
-        hum.AutoRotate = original.AutoRotate
-    end
-
-    -- Flight
-
+    if not hum or not root or hum.Health <= 0 then return end
     if Flying then
         if not lift then
             lift = Instance.new("LinearVelocity")
-            lift.Name = "ECFlightVelocity"
+            lift.Name = "XLFlightVelocity"
             lift.Attachment0 = getAttachment(root)
             lift.RelativeTo = Enum.ActuatorRelativeTo.World
-            lift.VelocityConstraintMode =
-                Enum.VelocityConstraintMode.Vector
-
+            lift.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
             lift.ForceLimitsEnabled = false
             lift.VectorVelocity = Vector3.zero
             lift.Parent = root
-
+            facing = Instance.new("AlignOrientation")
+            facing.Name = "XLFlightOrientation"
+            facing.Mode = Enum.OrientationAlignmentMode.OneAttachment
+            facing.Attachment0 = getAttachment(root)
+            facing.Responsiveness = 35
+            facing.MaxTorque = math.huge
+            facing.CFrame = root.CFrame.Rotation
+            facing.Parent = root
+            hum.AutoRotate = false
             hum.PlatformStand = true
-
-            loadFlightEffects(hum,root)
+            suppressFlightAnimations(hum)
         end
-
-        local direction = flightDirection(hum)
-
-        lift.VectorVelocity = direction * FlySpeed
-
-        updateFlightEffects(direction.Magnitude > 0.01)
-
-        if not Spinning then
-            if not facing then
-                facing = Instance.new("AlignOrientation")
-                facing.Name = "ECFlightOrientation"
-                facing.Mode = Enum.OrientationAlignmentMode.OneAttachment
-                facing.Attachment0 = getAttachment(root)
-                facing.Responsiveness = 30
-                facing.MaxTorque = math.huge
-                facing.Parent = root
+        local cam = workspace.CurrentCamera
+        if cam then
+            local cf = cam.CFrame
+            local forward,side,vertical = flightAxes(hum,cf)
+            local dir = cf.LookVector*forward + cf.RightVector*side + Vector3.yAxis*vertical
+            if dir.Magnitude > 1 then dir=dir.Unit end
+            local desired = dir*FlySpeed
+            groundParams.FilterDescendantsInstances = {boundCharacter}
+            local clearance = hum.HipHeight+root.Size.Y/2+0.1
+            local hit = workspace:Raycast(root.Position,Vector3.new(0,-clearance-2,0),groundParams)
+            if hit then
+                local height = root.Position.Y-hit.Position.Y
+                if height < clearance then desired=Vector3.new(desired.X,math.max(desired.Y,(clearance-height)*12),desired.Z) end
             end
-
-            local camera = workspace.CurrentCamera
-
-            if direction.Magnitude > 0.01 then
-                local unit = direction.Unit
-
-                local upVector =
-                    math.abs(unit:Dot(Vector3.yAxis)) > 0.98
-                    and Vector3.zAxis or Vector3.yAxis
-
-                facing.CFrame = CFrame.lookAt(
-                    Vector3.zero,unit,upVector
-                )
-            elseif camera then
-                facing.CFrame = camera.CFrame.Rotation
-            end
-        else
-            destroy(facing)
-            facing = nil
+            local alpha = 1-(1-math.min(dt/0.5,1))^2
+            smoothedVelocity = smoothedVelocity:Lerp(desired,alpha)
+            lift.VectorVelocity = smoothedVelocity
+            local bank = math.rad(40)
+            local targetRotation = cf.Rotation*CFrame.Angles(-bank*forward,0,0)*CFrame.Angles(0,0,-bank*side)
+            smoothedRotation = (smoothedRotation or root.CFrame.Rotation):Lerp(targetRotation,alpha)
+            facing.CFrame = smoothedRotation
         end
-
     elseif flightWasActive then
         stopFlightEffects()
-
-        destroy(lift)
-        destroy(facing)
-
-        lift,facing = nil,nil
-
+        destroy(lift); destroy(facing); lift,facing=nil,nil
         root.AssemblyLinearVelocity = Vector3.zero
-        hum.PlatformStand = original.PlatformStand
-
-        if not original.PlatformStand then
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-        end
-
-        upInput,downInput = nil,nil
-    end
-
-    -- Continuous character rotation
-
-    if Spinning then
-        if not spin then
-            spin = Instance.new("AngularVelocity")
-            spin.Name = "ECSpin"
-            spin.Attachment0 = getAttachment(root)
-            spin.RelativeTo = Enum.ActuatorRelativeTo.World
-            spin.MaxTorque = math.huge
-            spin.AngularVelocity = Vector3.new(0,20,0)
-            spin.Parent = root
-        end
-    elseif spinWasActive then
-        destroy(spin)
-        spin = nil
-
         root.AssemblyAngularVelocity = Vector3.zero
+        hum.AutoRotate = original.AutoRotate
+        hum.PlatformStand = original.PlatformStand
+        if not original.PlatformStand then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
     end
-
     flightWasActive = Flying
-    spinWasActive = Spinning
-
-    -- Collision testing
-
     if Noclip then
         for _,part in ipairs(boundCharacter:GetDescendants()) do
             if part:IsA("BasePart") then
-                if collisionStates[part] == nil then
-                    collisionStates[part] = part.CanCollide
-                end
-
-                if part.CanCollide then
-                    part.CanCollide = false
-                end
+                if collisionStates[part] == nil then collisionStates[part] = part.CanCollide end
+                if part.CanCollide then part.CanCollide = false end
             end
         end
     elseif next(collisionStates) then
@@ -1019,166 +634,86 @@ local function updatePhysics()
     end
 end
 
--- Movement tab
--- Toggles appear above sliders.
-
 local movement = Pages.Movement
-
 section(movement,"MOVEMENT SETTINGS")
-
-toggle(movement,"Fly",false,function(enabled)
-    Flying = enabled
-end)
-
-toggle(movement,"Noclip",false,function(enabled)
-    Noclip = enabled
-end)
-
-toggle(movement,"Infinite Jump",false,function(enabled)
-    InfiniteJump = enabled
-end)
-
+toggle(movement,"Fly",false,function(enabled) Flying = enabled end)
+toggle(movement,"Noclip",false,function(enabled) Noclip = enabled end)
+toggle(movement,"Infinite Jump",false,function(enabled) InfiniteJump = enabled end)
 section(movement,"SLIDERS")
-
-slider(movement,"Speed Multiplier",0.5,5,1,function(v)
-    Speed = v
-    updateMovement()
-end)
-
-slider(movement,"Jump Multiplier",0.5,5,1,function(v)
-    Jump = v
-    updateMovement()
-end)
-
-slider(movement,"Fly Speed",10,300,50,function(v)
-    FlySpeed = v
-end)
+slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; updateMovement() end)
+slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; updateMovement() end)
+slider(movement,"Fly Speed",10,300,45,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
     if InfiniteJump and not Flying then
         local hum = getHumanoid()
-
-        if hum and hum.Health > 0 then
-            hum:ChangeState(Enum.HumanoidStateType.Jumping)
-        end
+        if hum and hum.Health > 0 then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
     end
 end))
 
--- Troll tab
-
 local troll = Pages.Troll
-
 section(troll,"TESTING EFFECTS")
-
-toggle(troll,"Spin Character",false,function(enabled)
-    Spinning = enabled
+local flingRemote = ReplicatedStorage:FindFirstChild("XLCentTouchFling")
+local flingSwitch
+flingSwitch = toggle(troll,"Fling",false,function(enabled)
+    flingRemote = ReplicatedStorage:FindFirstChild("XLCentTouchFling")
+    if not flingRemote or not flingRemote:IsA("RemoteEvent") then
+        warn("[XL Cent] Fling requires the server companion in your own experience.")
+        if flingSwitch then flingSwitch(false,false) end
+        return
+    end
+    FlingEnabled = enabled
+    flingRemote:FireServer(enabled)
 end)
-
--- Tools tab
+section(troll,"Touch fling • tagged test targets")
 
 local tools = Pages.Tools
-
 section(tools,"PLAYER UTILITIES")
-
-local reset = makeButton(
-    tools,
-    "Reset Character",
-    UDim2.new(1,-8,0,42),
-    UDim2.new()
-)
-
+local reset = makeButton(tools,"Reset Character",UDim2.new(1,-8,0,42),UDim2.new())
 order(tools,reset)
-
-local refresh = makeButton(
-    tools,
-    "Refresh Character",
-    UDim2.new(1,-8,0,42),
-    UDim2.new()
-)
-
+local refresh = makeButton(tools,"Refresh Character",UDim2.new(1,-8,0,42),UDim2.new())
 order(tools,refresh)
-
 local function respawn(button, action)
-    local remote = ReplicatedStorage:FindFirstChild(
-        "ECRespawnRequest"
-    )
-
+    local remote = ReplicatedStorage:FindFirstChild("ECRespawnRequest")
     if remote and remote:IsA("RemoteEvent") then
         remote:FireServer(action)
     else
         local text = button.Text
-
         button.Text = "Requires server script"
-
-        task.delay(2,function()
-            if button.Parent then
-                button.Text = text
-            end
-        end)
+        task.delay(2,function() if button.Parent then button.Text = text end end)
     end
 end
-
-reset.Activated:Connect(function()
-    respawn(reset,"reset")
-end)
-
-refresh.Activated:Connect(function()
-    respawn(refresh,"refresh")
-end)
-
--- Character lifecycle
+reset.Activated:Connect(function() respawn(reset,"reset") end)
+refresh.Activated:Connect(function() respawn(refresh,"refresh") end)
 
 track(Player.CharacterRemoving:Connect(function()
+    if FlingEnabled and flingRemote and flingRemote.Parent then flingRemote:FireServer(false) end
+    FlingEnabled = false
+    flingSwitch(false,false)
     detach()
 end))
-
-track(RunService.PreSimulation:Connect(function()
-    if not closed then
-        updatePhysics()
-    end
+track(RunService.PreSimulation:Connect(function(dt)
+    if not closed then updatePhysics(dt) end
 end))
-
 track(RunService.RenderStepped:Connect(resize))
-
--- Cleanup
-
 cleanup = function()
     if closed then return end
-
     closed = true
     transitionId += 1
-
-    if windowTween then
-        windowTween:Cancel()
-    end
-
-    Flying = false
-    Noclip = false
-    InfiniteJump = false
-    Spinning = false
-
-    for _,connection in ipairs(connections) do
-        connection:Disconnect()
-    end
-
+    if windowTween then windowTween:Cancel() end
+    if scaleTween then scaleTween:Cancel() end
+    if FlingEnabled and flingRemote and flingRemote.Parent then flingRemote:FireServer(false) end
+    Flying,Noclip,InfiniteJump,FlingEnabled = false,false,false,false
+    for _,connection in ipairs(connections) do connection:Disconnect() end
     table.clear(connections)
-
     detach()
 end
-
 GUI.Destroying:Connect(cleanup)
-
--- Initial page and opening animation
 
 Pages.Movement.Visible = true
 Active = "Movement"
-
 local firstTab = Sidebar:FindFirstChildOfClass("TextButton")
-
-if firstTab then
-    firstTab.BackgroundColor3 = Color3.fromRGB(85,85,90)
-end
+if firstTab then firstTab.BackgroundColor3 = Color3.fromRGB(28,105,66) end
 
 animateWindow(true)
-
 print("XL Cent loaded.")
