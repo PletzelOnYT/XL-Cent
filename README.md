@@ -1,29 +1,54 @@
 # XL Cent
 
-A simple, lightweight Roblox GUI with mobile and PC support.
+**Current version: v1.18.1**
 
-## How to use
+A lightweight, standalone Roblox interface for movement testing and visual diagnostics, designed for mobile and PC.
 
-Run the following script:
+## Setup
 
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/PletzelOnYT/XL-Cent/refs/heads/main/XL.lua"))()
-```
+1. Open your own experience in Roblox Studio.
+2. Create a LocalScript in `StarterPlayer > StarterPlayerScripts`.
+3. Copy the contents of [XL.lua](XL.lua) into the LocalScript and start a playtest.
+
+Only one Lua file is required. No server companion is needed.
 
 ## Features
 
-- Animated Fly
-- Noclip
-- Infinite Jump
-- Walk Speed
-- Jump Power
-- Adjustable Fly Speed
-- Character Spin
-- Smooth GUI Animations
-- Mobile & PC Support
+| Tab | Features |
+| --- | --- |
+| Movement | Animated Fly, Noclip, Infinite Jump, player selection and Teleport, numeric Walk Speed, Jump Power and Fly Speed settings |
+| Troll | Fling testing |
+| Tools | Anti-Fling, Reset Character, Refresh Controls |
+| Visuals | Player ESP with names, distance, health and boxes; Chams; configurable colors and range; Part ESP with name, path, mesh ID or double-tap selection |
+| Aim | Configurable client-side camera aiming, target body part, lock distance, aim radius, smoothness, team and visibility checks |
+| Config | Create, save, load and delete named configurations |
 
-## Disclaimer
+## Interface
 
-THIS IS PARTIALLY MADE BY AI 
+- Green and black theme with animated controls.
+- Touch and keyboard/mouse support.
+- Small draggable XL button to reopen the menu.
+- Editable numeric settings, color pickers and dropdown menus.
+- Close confirmation and cleanup.
 
-Made by PletzelOnYT.
+## Latest update — v1.18.1
+
+- Removed the separate movement server script dependency.
+- Movement preferences are retained across respawns without automatically reloading configurations.
+- Walk Speed and Jump Power use actual values rather than multipliers.
+- Continuous movement enforcement is limited to Studio testing.
+
+## Compatibility
+
+- Intended for your own experiences or explicitly authorized testing.
+- Features are client-side; server replication is not guaranteed.
+- Live games may override local movement settings.
+- Visual range is limited by Roblox streaming and rendering.
+- Persistent config storage requires compatible local filesystem APIs; standard Roblox LocalScripts do not provide these APIs.
+- Live mobile and multiplayer behavior has not been independently verified.
+
+## Credits
+
+Made by **PletzelOnYT**.
+
+Partially developed with AI assistance.
