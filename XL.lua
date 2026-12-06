@@ -1,3 +1,5 @@
+-- XL Cent v1.4 startup compatibility update
+local ok, startupError = xpcall(function()
 -- XL Cent v1.4
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
@@ -25,10 +27,20 @@ local function track(connection)
 end
 local cleanup
 local controls
-local controlsModule = Player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule", 5)
-if controlsModule then
-    local ok, result = pcall(function() return require(controlsModule):GetControls() end)
-    if ok then controls = result end
+-- Never block the GUI on loading Roblox's movement module.
+local controlsLoading = false
+local function loadControls()
+    if controls or controlsLoading then return end
+    controlsLoading = true
+    task.spawn(function()
+        local ok, result = pcall(function()
+            local scripts = Player:WaitForChild("PlayerScripts", 5)
+            local module = scripts and scripts:WaitForChild("PlayerModule", 5)
+            return module and require(module):GetControls()
+        end)
+        if ok then controls = result end
+        controlsLoading = false
+    end)
 end
 
 local function getCharacter()
@@ -52,6 +64,8 @@ end
 local GUI = Instance.new("ScreenGui")
 GUI.Name = "XLCent"
 GUI.ResetOnSpawn = false
+GUI.DisplayOrder = 50
+GUI.Enabled = true
 GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local playerGui = Player:WaitForChild("PlayerGui")
@@ -86,13 +100,12 @@ local function glass(parent, size, position)
     return frame
 end
 
-local Main = Instance.new("CanvasGroup")
+local Main = Instance.new("Frame")
 Main.Name = "Main"
 Main.Size = UDim2.fromOffset(490,340)
 Main.BackgroundColor3 = Color3.fromRGB(15,15,17)
 Main.BackgroundTransparency = 0.12
 Main.BorderSizePixel = 0
-Main.GroupTransparency = 1
 Main.Parent = GUI
 corner(Main,14)
 stroke(Main)
@@ -215,11 +228,10 @@ local function animateWindow(open)
         Mini.Visible = false
         Main.Visible = true
         Main.Position = windowPosition + offset
-        Main.GroupTransparency = 1
-        scale.Scale = fitScale * 0.90
+                scale.Scale = fitScale * 0.90
     end
     local info = TweenInfo.new(open and 0.34 or 0.19,Enum.EasingStyle.Quint,open and Enum.EasingDirection.Out or Enum.EasingDirection.In)
-    windowTween = TweenService:Create(Main,info,{Position=open and windowPosition or windowPosition+offset,GroupTransparency=open and 0 or 1})
+    windowTween = TweenService:Create(Main,info,{Position=open and windowPosition or windowPosition+offset})
     scaleTween = TweenService:Create(scale,info,{Scale=open and fitScale or fitScale*0.93})
     windowTween.Completed:Once(function(state)
         if id ~= transitionId or state ~= Enum.PlaybackState.Completed then return end
@@ -246,7 +258,7 @@ confirmOverlay.Modal = true
 confirmOverlay.ZIndex = 20
 confirmOverlay.Visible = false
 confirmOverlay.Parent = GUI
-local dialog = Instance.new("CanvasGroup",confirmOverlay)
+local dialog = Instance.new("Frame",confirmOverlay)
 dialog.AnchorPoint = Vector2.new(0.5,0.5)
 dialog.Position = UDim2.fromScale(0.5,0.5)
 dialog.Size = UDim2.new(1,-32,0,166)
@@ -291,9 +303,8 @@ end
 Close.Activated:Connect(function()
     if confirmOverlay.Visible then return end
     confirmOverlay.Visible = true
-    dialog.GroupTransparency = 1
     dialog.Position = UDim2.new(0.5,0,0.5,10)
-    modalTween = TweenService:Create(dialog,TweenInfo.new(0.20,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{GroupTransparency=0,Position=UDim2.fromScale(0.5,0.5)})
+    modalTween = TweenService:Create(dialog,TweenInfo.new(0.20,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=UDim2.fromScale(0.5,0.5)})
     modalTween:Play()
 end)
 cancelClose.Activated:Connect(hideConfirmation)
@@ -361,7 +372,6 @@ for i,name in ipairs(Categories) do
     page.BorderSizePixel = 0
     page.ScrollBarThickness = 3
     page.ScrollingDirection = Enum.ScrollingDirection.Y
-    page.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
     page.ClipsDescendants = true
     page.ScrollBarImageColor3 = Color3.new(1,1,1)
     page.CanvasSize = UDim2.new(0,0,0,0)
@@ -614,11 +624,7 @@ end
 local function flightAxes(hum,cf)
     if UIS:GetFocusedTextBox() then return 0,0,0 end
     local move
-    if not controls then
-        local scripts = Player:FindFirstChild("PlayerScripts")
-        local module = scripts and scripts:FindFirstChild("PlayerModule")
-        if module then pcall(function() controls = require(module):GetControls() end) end
-    end
+    if not controls then loadControls() end
     if controls then
         local ok, result = pcall(function() return controls:GetMoveVector() end)
         if ok and typeof(result)=="Vector3" then move=result end
@@ -934,7 +940,7 @@ local function makeVisual(model, root)
     label.Size = UDim2.fromScale(1,1)
     label.BackgroundTransparency = 1
     label.TextStrokeTransparency = 0.3
-    label.Font = Enum.Font.GothamSemibold
+    label.Font = Enum.Font.GothamMedium
     label.TextSize = 13
     label.TextWrapped = true
     local box = Instance.new("SelectionBox", folder)
@@ -1062,5 +1068,28 @@ Active = "Movement"
 local firstTab = Sidebar:FindFirstChildOfClass("TextButton")
 if firstTab then firstTab.BackgroundColor3 = Color3.fromRGB(28,105,66) end
 
-animateWindow(true)
-print("XL Cent "..VERSION.." loaded.")
+-- Show the complete window before optional animation; never leave it hidden.
+Main.Visible = true
+Mini.Visible = false
+local animationOK, animationError = pcall(animateWindow,true)
+if not animationOK then
+    transitioning = false
+    Main.Position = windowPosition
+    scale.Scale = fitScale
+    warn("[XL Cent] Opening animation failed: " .. tostring(animationError))
+end
+loadControls()
+print("XL Cent "..VERSION.." loaded (startup fix).")
+end, function(err)
+    return tostring(err)
+end)
+if not ok then
+    warn("[XL Cent v1.4] Startup failed: " .. startupError)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "XL Cent startup error",
+            Text = startupError,
+            Duration = 15,
+        })
+    end)
+end
