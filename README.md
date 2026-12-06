@@ -6,9 +6,11 @@ A lightweight, standalone Roblox interface for movement testing and visual diagn
 
 ## Setup
 
-1. Open your own experience in Roblox Studio.
-2. Create a LocalScript in `StarterPlayer > StarterPlayerScripts`.
-3. Copy the contents of [XL.lua](XL.lua) into the LocalScript and start a playtest.
+1. Open up a game on Roblox.
+2. Open your executor (Delta, Xeno, etc)
+3. Paste this and enjoy: ```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/PletzelOnYT/XL-Cent/refs/heads/main/XL.lua"))()
+```
 
 Only one Lua file is required. No server companion is needed.
 
