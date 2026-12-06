@@ -1,6 +1,6 @@
--- XL Cent v1.14.0: Aim tab and configurable camera assist
+-- XL Cent v1.16.1: Fling death cleanup
 local ok, startupError = xpcall(function()
--- XL Cent v1.14.0
+-- XL Cent v1.16.1
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.14.0"
+local VERSION = "v1.16.1"
 
 local Speed = 1
 local Jump = 1
@@ -939,6 +939,7 @@ local flingSwitch
 local flingGeneration = 0
 local flingProperties = {}
 local flingAddedConnection
+local flingDeathConnection
 local pendingRoot, pendingVelocity
 local flingThread
 local state = {power = 1}
@@ -958,26 +959,44 @@ local function clearContact()
         flingAddedConnection:Disconnect()
         flingAddedConnection = nil
     end
+    if flingDeathConnection then
+        flingDeathConnection:Disconnect()
+        flingDeathConnection = nil
+    end
     if pendingRoot and pendingRoot.Parent then
-        pendingRoot.AssemblyLinearVelocity = pendingVelocity or Vector3.zero
-        pendingRoot.AssemblyAngularVelocity = Vector3.zero
+        pcall(function()
+            pendingRoot.AssemblyLinearVelocity = pendingVelocity or Vector3.zero
+            pendingRoot.AssemblyAngularVelocity = Vector3.zero
+        end)
     end
     pendingRoot, pendingVelocity = nil, nil
     for part, saved in pairs(flingProperties) do
         if part.Parent then
-            part.CustomPhysicalProperties = saved.value
+            pcall(function() part.CustomPhysicalProperties = saved.value end)
         end
     end
     table.clear(flingProperties)
 end
+local function stopContact()
+    FlingEnabled = false
+    clearContact()
+    if flingSwitch and not closed then flingSwitch(false,false) end
+end
 local function bindContact()
     clearContact()
+    if not FlingEnabled then return end
     local char = Player.Character
-    if not FlingEnabled or not char then return end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not char.Parent or not hum or hum.Health <= 0 then
+        stopContact()
+        return
+    end
+    flingDeathConnection = hum.Died:Connect(stopContact)
     local generation = flingGeneration
     local function active()
         return not closed and FlingEnabled and generation == flingGeneration
             and Player.Character == char and char.Parent ~= nil
+            and hum.Parent == char and hum.Health > 0
     end
     local function boost(part)
         if not active() or not M.density or not part:IsA("BasePart") or flingProperties[part] then return end
@@ -1479,6 +1498,305 @@ numberField(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
 numberField(visuals,"Chams Range (studs)",25,1000,1000,function(v) V.chamsRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 
 
+-- Part inspection and visual diagnostics using public Roblox APIs only.
+do
+    local page = Pages.Visuals
+    local enabled, query, color = false, "", V.espColor
+    local generation, disposed = 0, false
+    local entries = {}
+    local exactPart, picked
+    local selecting, candidate, pointer, origin, pointerStarted, pointerMoved = false, nil, nil, nil, 0, false
+    local pickerPanel, pickerHint
+    local function resetPointer() pointer=nil; origin=nil; pointerMoved=false end
+    local function stopPicking()
+        selecting=false; candidate=nil; resetPointer()
+        if pickerPanel then pickerPanel.Visible=false end
+    end
+    local maximum = 100
+    local folder = Instance.new("Folder")
+    folder.Name = "XLPartDiagnostics"
+    folder.Parent = worldVisualFolder
+    section(page,"PART ESP")
+    local status = Instance.new("TextLabel")
+    local function trim(s) return tostring(s):match("^%s*(.-)%s*$") end
+    local function assetNumber(s)
+        s = trim(s):lower()
+        return s:match("^(%d+)$") or s:match("^rbxassetid://(%d+)$") or s:match("[?&]id=(%d+)")
+    end
+    local function meshId(part)
+        if part:IsA("MeshPart") then return part.MeshId end
+        local mesh = part:FindFirstChildOfClass("SpecialMesh")
+        return mesh and mesh.MeshId or nil
+    end
+    local function matches(part, text)
+        if text == "" or not part:IsA("BasePart") or part:IsA("Terrain") then return false end
+        if part:IsDescendantOf(worldVisualFolder) then return false end
+        local q = text:lower()
+        if part.Name:lower() == q or part:GetFullName():lower() == q then return true end
+        for _,name in ipairs({"PartId","ObjectId"}) do
+            local value = part:GetAttribute(name)
+            if (type(value)=="string" or type(value)=="number") and tostring(value):lower()==q then return true end
+        end
+        local id = assetNumber(text)
+        local mesh = meshId(part)
+        return id ~= nil and mesh ~= nil and id == assetNumber(mesh)
+    end
+    local function remove(part)
+        local item = entries[part]
+        if not item then return end
+        item.box:Destroy(); item.label:Destroy(); entries[part] = nil
+    end
+    local function clear()
+        for part in pairs(entries) do remove(part) end
+    end
+    local function add(part)
+        if entries[part] then return end
+        local box = Instance.new("SelectionBox")
+        box.Name = "PartOutline"
+        box.Adornee = part
+        box.Color3 = color
+        box.LineThickness = 0.035
+        box.SurfaceTransparency = 1
+        box.Parent = folder
+        local label = Instance.new("BillboardGui")
+        label.Name = "PartLabel"
+        label.Adornee = part
+        label.Size = UDim2.fromOffset(155,30)
+        label.StudsOffset = Vector3.new(0,2,0)
+        label.AlwaysOnTop = true
+        label.Parent = folder
+        local text = Instance.new("TextLabel")
+        text.Size = UDim2.fromScale(1,1)
+        text.BackgroundTransparency = 1
+        text.Text = part.Name
+        text.TextTruncate = Enum.TextTruncate.AtEnd
+        text.TextColor3 = color
+        text.TextStrokeTransparency = 0.3
+        text.Font = Enum.Font.GothamBold
+        text.TextSize = 13
+        text.Parent = label
+        entries[part] = {box=box,label=label,text=text}
+    end
+    local function scan(token)
+        if disposed or not enabled or query=="" or token~=generation then return end
+        local wanted, count = {}, 0
+        local objects = workspace:GetDescendants()
+        for i,part in ipairs(objects) do
+            if disposed or token~=generation then return end
+            if part:IsDescendantOf(workspace) and matches(part,query) then
+                if count < maximum then wanted[part]=true end
+                count = count + 1
+            end
+            if i%300==0 then task.wait() end
+        end
+        if disposed or token~=generation then return end
+        for part in pairs(entries) do if not wanted[part] then remove(part) end end
+        for part in pairs(wanted) do
+            if part:IsDescendantOf(workspace) then
+                add(part)
+                entries[part].text.Text = part.Name
+            end
+        end
+        status.Text = tostring(math.min(count,maximum)).." matches shown"..(count>maximum and " (100 cap)" or "")
+    end
+    local function restart()
+        generation = generation + 1
+        local token = generation
+        clear()
+        if enabled and exactPart then
+            if exactPart:IsDescendantOf(workspace) then
+                add(exactPart)
+                status.Text="Selected: "..exactPart.Name
+            else
+                exactPart=nil
+                status.Text="Selected part is no longer loaded"
+            end
+            return
+        end
+        if not enabled or query=="" then status.Text = enabled and "Enter a part identifier" or "Part ESP off"; return end
+        status.Text = "Searching loaded parts..."
+        task.spawn(function()
+            while not disposed and token==generation and enabled do
+                scan(token)
+                task.wait(3)
+            end
+        end)
+    end
+    local field = Instance.new("TextBox")
+    field.Name = "PartIdentifier"
+    field.Size = UDim2.new(1,-4,0,42)
+    field.BackgroundColor3 = Color3.fromRGB(35,35,38)
+    field.BorderSizePixel = 0
+    field.TextColor3 = Color3.new(1,1,1)
+    field.PlaceholderColor3 = Color3.fromRGB(170,170,175)
+    field.PlaceholderText = "Part name / path / mesh ID"
+    field.Font = Enum.Font.GothamMedium
+    field.TextSize = 13
+    field.ClearTextOnFocus = false
+    field.MultiLine = false
+    field.Text = ""
+    field.Parent = page
+    corner(field,9); stroke(field,0.82); order(page,field)
+    local entry
+    local function setQuery(value)
+        if type(value)~="string" then return end
+        value = trim(value)
+        if #value>512 then field.Text=query; return end
+        exactPart=nil
+        field.PlaceholderText="Part name / path / mesh ID"
+        query=value; field.Text=value
+        if entry then entry.value=value end
+        restart()
+    end
+    entry=registerSetting(page,"Part Identifier","",setQuery)
+    field.FocusLost:Connect(function() setQuery(field.Text) end)
+    local setEnabled=toggle(page,"Part ESP",false,function(v) enabled=v; restart() end)
+    local pick=makeButton(page,"Pick Center Part",UDim2.new(1,-4,0,42),UDim2.new()); order(page,pick)
+    local mode=makeButton(page,"Use Picked Mesh ID",UDim2.new(1,-4,0,42),UDim2.new()); order(page,mode)
+    local direct=makeButton(page,"Select Part (Double Tap)",UDim2.new(1,-4,0,42),UDim2.new()); order(page,direct)
+    pickerPanel=glass(GUI,UDim2.new(1,-24,0,102),UDim2.new(0.5,0,0,10))
+    pickerPanel.Name="PartSelectionPanel"
+    pickerPanel.AnchorPoint=Vector2.new(0.5,0)
+    pickerPanel.ZIndex=20
+    pickerPanel.Active=true
+    local limit=Instance.new("UISizeConstraint",pickerPanel)
+    limit.MaxSize=Vector2.new(360,102)
+    pickerHint=Instance.new("TextLabel",pickerPanel)
+    pickerHint.Size=UDim2.new(1,-16,0,46)
+    pickerHint.Position=UDim2.fromOffset(8,4)
+    pickerHint.BackgroundTransparency=1
+    pickerHint.TextColor3=Color3.new(1,1,1)
+    pickerHint.Font=Enum.Font.GothamMedium
+    pickerHint.TextSize=14
+    pickerHint.TextWrapped=true
+    pickerHint.ZIndex=21
+    local cancel=makeButton(pickerPanel,"Cancel",UDim2.new(1,-16,0,44),UDim2.fromOffset(8,52))
+    cancel.ZIndex=21
+    pickerPanel.Visible=false
+    local function blocked(pos)
+        for _,obj in ipairs(playerGui:GetGuiObjectsAtPosition(pos.X,pos.Y)) do
+            if obj:IsDescendantOf(GUI) or obj:IsA("GuiButton") or obj:IsA("TextBox") or obj:IsA("ScrollingFrame") then return true end
+        end
+        return false
+    end
+    local function hitPart(pos)
+        local camera=workspace.CurrentCamera
+        if not camera then return nil end
+        local ray=camera:ScreenPointToRay(pos.X,pos.Y)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        local exclude={worldVisualFolder}
+        if Player.Character then table.insert(exclude,Player.Character) end
+        params.FilterDescendantsInstances=exclude
+        local hit=workspace:Raycast(ray.Origin,ray.Direction*1000,params)
+        local part=hit and hit.Instance
+        if part and part:IsA("BasePart") and not part:IsA("Terrain") and part:IsDescendantOf(workspace) then return part end
+        return nil
+    end
+    local function selectAt(pos)
+        local part=hitPart(pos)
+        if not part then
+            candidate=nil; pickerHint.Text="No part hit. Tap a visible part twice."
+            return
+        end
+        if part~=candidate then
+            candidate=part; pickerHint.Text="Tap again to select: "..part.Name
+            return
+        end
+        stopPicking()
+        picked=part
+        setQuery("")
+        exactPart=part
+        field.PlaceholderText="Exact part selected (this session)"
+        local id=meshId(part)
+        mode.Text=(id and assetNumber(id)) and "Use Mesh ID: "..assetNumber(id) or "Picked part has no mesh ID"
+        setEnabled(true,true)
+    end
+    direct.Activated:Connect(function()
+        if disposed or selecting or transitioning then return end
+        selecting=true; candidate=nil; resetPointer()
+        pickerHint.Text="Tap or click the same part twice"
+        pickerPanel.Visible=true
+        animateWindow(false)
+    end)
+    cancel.Activated:Connect(stopPicking)
+    track(Main:GetPropertyChangedSignal("Visible"):Connect(function()
+        if Main.Visible and selecting then stopPicking() end
+    end))
+    track(UIS.InputBegan:Connect(function(input,processed)
+        if not selecting or Main.Visible or transitioning then return end
+        local kind=input.UserInputType
+        if kind~=Enum.UserInputType.Touch and kind~=Enum.UserInputType.MouseButton1 then return end
+        if pointer then pointerMoved=true; return end
+        if processed or UIS:GetFocusedTextBox() then return end
+        local pos=Vector2.new(input.Position.X,input.Position.Y)
+        if blocked(pos) then return end
+        pointer=input; origin=pos; pointerStarted=os.clock(); pointerMoved=false
+    end))
+    track(UIS.InputChanged:Connect(function(input)
+        if not pointer then return end
+        if input~=pointer and not (pointer.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then return end
+        local pos=Vector2.new(input.Position.X,input.Position.Y)
+        if (pos-origin).Magnitude>12 then pointerMoved=true end
+    end))
+    track(UIS.InputEnded:Connect(function(input,processed)
+        if input~=pointer then return end
+        local pos=Vector2.new(input.Position.X,input.Position.Y)
+        local valid=selecting and not Main.Visible and not processed and not pointerMoved and (pos-origin).Magnitude<=12 and os.clock()-pointerStarted<=0.65 and input.UserInputState~=Enum.UserInputState.Cancel
+        resetPointer()
+        if valid and not blocked(pos) then selectAt(pos) end
+    end))
+    track(UIS.WindowFocusReleased:Connect(function() resetPointer(); candidate=nil; if selecting then pickerHint.Text="Tap or click the same part twice" end end))
+    pick.Activated:Connect(function()
+        local camera=workspace.CurrentCamera
+        if not camera then status.Text="No camera"; return end
+        local center=camera.ViewportSize/2
+        local ray=camera:ViewportPointToRay(center.X,center.Y)
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        local exclude={worldVisualFolder}
+        if Player.Character then table.insert(exclude,Player.Character) end
+        params.FilterDescendantsInstances=exclude
+        local hit=workspace:Raycast(ray.Origin,ray.Direction*1000,params)
+        if not hit or not hit.Instance:IsA("BasePart") or hit.Instance:IsA("Terrain") then picked=nil; status.Text="No selectable part at screen center"; return end
+        picked=hit.Instance
+        setQuery(picked:GetFullName())
+        local id=meshId(picked)
+        mode.Text=(id and assetNumber(id)) and "Use Mesh ID: "..assetNumber(id) or "Picked part has no mesh ID"
+        if not enabled then status.Text="Picked: "..picked.Name end
+    end)
+    mode.Activated:Connect(function()
+        if not picked or not picked:IsDescendantOf(workspace) then status.Text="Pick a part first"; return end
+        local id=meshId(picked)
+        if id and assetNumber(id) then setQuery(assetNumber(id)) else status.Text="No mesh asset ID; use the part path" end
+    end)
+    colorSetting(page,"Part ESP Color",color,function(v)
+        color=v
+        for _,item in pairs(entries) do item.box.Color3=v; item.text.TextColor3=v end
+    end)
+    status.Size=UDim2.new(1,-4,0,30)
+    status.BackgroundTransparency=1
+    status.TextColor3=Color3.fromRGB(170,175,180)
+    status.TextSize=12
+    status.Font=Enum.Font.GothamMedium
+    status.TextWrapped=true
+    status.Text="Part ESP off"
+    status.Parent=page; order(page,status)
+    track(workspace.DescendantRemoving:Connect(function(part)
+        remove(part)
+        if part==candidate then candidate=nil; if selecting then pickerHint.Text="Part unloaded. Tap another part twice." end end
+        if part==exactPart then
+            exactPart=nil
+            field.PlaceholderText="Part name / path / mesh ID"
+            status.Text="Selected part is no longer loaded"
+        end
+        if part==picked then picked=nil end
+    end))
+    GUI.Destroying:Connect(function()
+        disposed=true; selecting=false; candidate=nil; resetPointer(); generation=generation+1; clear(); folder:Destroy()
+    end)
+end
+
 -- Aim camera assist for permitted Roblox experiences. No automatic firing.
 do
     local page = Pages.Aim
@@ -1745,6 +2063,8 @@ do
         if type(data)~="table" then return end
         for _,entry in ipairs(configControls) do
             local v = data[entry.key]
+            -- Fling is manual-only; loading a saved profile must not activate it.
+            if entry.key == troll.Name .. "/Fling" then v = false end
             if v==nil and entry.migrate and entry.legacyKey then v=entry.migrate(data[entry.legacyKey]) end
             if v~=nil and type(v)==type(entry.value) then
                 local ok,err = pcall(entry.apply,v)
@@ -1774,10 +2094,7 @@ end))
 
 track(Player.CharacterRemoving:Connect(function()
     clearAnti()
-    clearContact()
-    FlingEnabled = false
-    flingSwitch(false,false)
-
+    stopContact()
     detach()
 end))
 track(RunService.PreSimulation:Connect(function(dt)
@@ -1826,7 +2143,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.14.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.16.1] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
