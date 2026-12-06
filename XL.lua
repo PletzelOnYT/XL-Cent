@@ -1,6 +1,6 @@
--- XL Cent v1.10.0: rollback of v1.8.0 and v1.9.0 feature additions
+-- XL Cent v1.11.1: LC-inspired mobile cosmetic controls
 local ok, startupError = xpcall(function()
--- XL Cent v1.10.0
+-- XL Cent v1.11.1
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.10.0"
+local VERSION = "v1.11.1"
 
 local Speed = 1
 local Jump = 1
@@ -1000,6 +1000,336 @@ flingSwitch = toggle(troll,"Fling",false,function(enabled)
 end)
 
 
+-- LC-inspired cosmetic mode. No game remotes, asset loaders or character reanimation.
+local stopLC
+do
+    local enabled, wingsOn, shieldOn = false, true, false
+    local folder, rig, shield, visualizer, pose = nil,nil,nil,nil,{}
+    local wings, bursts, balls = {},{},{}
+    local mode, taunt, action, actionAt = 1, 0, nil, 0
+    local palettes = {
+        {"None", Color3.fromRGB(38,172,105)},
+        {"Insanity", Color3.fromRGB(230,65,110)},
+        {"Glitch", Color3.fromRGB(110,90,255)},
+        {"Unholy", Color3.fromRGB(255,180,60)},
+        {"Banisher", Color3.fromRGB(85,205,255)}
+    }
+    local modeBtn, masterSwitch, modeEntry
+    local actionGui, actionPanel, actionList, collapseBtn
+    local wingsBtn, shieldBtn, wingsEntry, shieldEntry
+    local collapsed, lastViewport = false, nil
+    local actionButtons = {}
+    local lastAction = -100
+    local function part(name, size, color, shape)
+        local p = Instance.new("Part")
+        p.Name = name
+        p.Size = size
+        p.Color = color
+        p.Material = Enum.Material.Neon
+        p.Anchored = true
+        p.CanCollide = false
+        p.CanTouch = false
+        p.CanQuery = false
+        p.CastShadow = false
+        if shape then p.Shape = shape end
+        p.Parent = folder
+        return p
+    end
+    local function clearRig()
+        for motor,saved in pairs(pose) do
+            if motor.Parent then pcall(function() motor.C0 = saved end) end
+        end
+        table.clear(pose)
+        if folder then folder:Destroy() end
+        folder,rig,shield,visualizer=nil,nil,nil,nil
+        table.clear(wings); table.clear(bursts); table.clear(balls)
+        action=nil
+    end
+    local function destroyPanel()
+        if actionGui then actionGui:Destroy() end
+        actionGui, actionPanel, actionList, collapseBtn = nil,nil,nil,nil
+        modeBtn,wingsBtn,shieldBtn = nil,nil,nil
+        table.clear(actionButtons)
+        lastViewport=nil
+        collapsed=false
+    end
+    stopLC = function()
+        enabled = false
+        destroyPanel()
+        clearRig()
+        if masterSwitch and not closed then masterSwitch(false,false) end
+    end
+    local function setup(char)
+        clearRig()
+        local torso = char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not torso or not root or not hum or hum.Health <= 0 then return false end
+        rig = {char=char,torso=torso,root=root,hum=hum}
+        folder = Instance.new("Folder")
+        folder.Name = "XL_LC_Cosmetics"
+        folder.Parent = workspace
+        local color = palettes[mode][2]
+        for side=-1,1,2 do
+            for i=1,6 do
+                local feather=part("Wing",Vector3.new(.22,2.4-i*.19,.26),color)
+                table.insert(wings,{part=feather,side=side,i=i})
+            end
+        end
+        shield=part("Shield",Vector3.new(8,8,8),color,Enum.PartType.Ball)
+        shield.Material=Enum.Material.ForceField
+        shield.Transparency=1
+        visualizer=part("Visualizer",Vector3.new(.15,3,3),color,Enum.PartType.Cylinder)
+        visualizer.Transparency=.35
+        for _,obj in ipairs(char:GetDescendants()) do
+            if obj:IsA("Motor6D") and (obj.Name=="Right Shoulder" or obj.Name=="Left Shoulder" or obj.Name=="RightShoulder" or obj.Name=="LeftShoulder" or obj.Name=="Neck") then
+                pose[obj]=obj.C0
+            end
+        end
+        return true
+    end
+    local function addBurst(p, life, size)
+        table.insert(bursts,{part=p,start=os.clock(),life=life,size=p.Size,to=size or p.Size,alpha=p.Transparency})
+    end
+    local function sphere(pos,diameter,finalDiameter,life,color)
+        local p=part("Pulse",Vector3.new(diameter,diameter,diameter),color,Enum.PartType.Ball)
+        p.Position=pos; p.Transparency=.25
+        addBurst(p,life,Vector3.new(finalDiameter,finalDiameter,finalDiameter))
+    end
+    local function beam(a,b,color,width,life)
+        local length=(b-a).Magnitude
+        if length<.01 then return end
+        local p=part("Beam",Vector3.new(width,width,length),color)
+        p.CFrame=CFrame.lookAt((a+b)/2,b)
+        addBurst(p,life,Vector3.new(.02,.02,length))
+    end
+    local function perform(name)
+        if not enabled or not rig or not folder or not folder.Parent or not rig.root.Parent or rig.hum.Health<=0 or os.clock()-lastAction < .28 then return end
+        lastAction=os.clock()
+        action, actionAt=name,lastAction
+        local cf=rig.root.CFrame
+        local color=palettes[mode][2]
+        local start=cf.Position+Vector3.new(0,1,0)
+        local cam=workspace.CurrentCamera
+        local direction=cam and cam.CFrame.LookVector or cf.LookVector
+        local target=start+direction*24
+        if name=="Shot" or name=="Shot Flash" then
+            beam(start,target,color,.3,.35); sphere(target,.8,3,.45,color)
+        elseif name=="Singularity Beam" then
+            beam(start,target,color,1.2,.65); sphere(target,2,8,.65,color)
+        elseif name=="Painless Rain" then
+            for i=1,10 do
+                local p=target+Vector3.new(math.random(-8,8),0,math.random(-8,8))
+                beam(p+Vector3.new(0,13,0),p,color,.22,.6)
+            end
+        elseif name=="Attack Two" then
+            for i=1,8 do
+                local angle=i*math.pi/4
+                beam(start,start+Vector3.new(math.cos(angle)*8,0,math.sin(angle)*8),color,.3,.5)
+            end
+        elseif name=="Ka-Boom" then sphere(start,1,20,.8,color)
+        elseif name=="Warp Flash" then sphere(start,1,9,.5,color)
+        elseif name=="Taunt" then sphere(start,1,5,.45,color)
+        elseif name=="Spawn Ball" then
+            if #balls>=5 then local old=table.remove(balls,1); old:Destroy() end
+            table.insert(balls,part("OrbitBall",Vector3.new(.8,.8,.8),color,Enum.PartType.Ball))
+        end
+    end
+    local function refreshButtons()
+        if modeBtn then modeBtn.Text = "Mode: "..palettes[mode][1] end
+        if wingsBtn then wingsBtn.Text = wingsOn and "Wings: On" or "Wings: Off" end
+        if shieldBtn then shieldBtn.Text = shieldOn and "Shield: On" or "Shield: Off" end
+    end
+    local function applyMode(v)
+        if type(v)=="number" and v==math.floor(v) and palettes[v] then
+            mode=v
+            if modeEntry then modeEntry.value=mode end
+            refreshButtons()
+        end
+    end
+    local function setWings(v)
+        wingsOn=v
+        if wingsEntry then wingsEntry.value=v end
+        refreshButtons()
+    end
+    local function setShield(v)
+        shieldOn=v
+        if shieldEntry then shieldEntry.value=v end
+        refreshButtons()
+    end
+    local function trigger(name)
+        if closed or not enabled then return end
+        if name=="Clear Balls" then
+            for _,p in ipairs(balls) do p:Destroy() end
+            table.clear(balls)
+        elseif name=="Taunt" then
+            taunt=(taunt+1)%3; perform(name)
+        elseif name=="Mode" then applyMode(mode%#palettes+1)
+        elseif name=="Wings" then setWings(not wingsOn)
+        elseif name=="Shield" then setShield(not shieldOn)
+        else perform(name) end
+    end
+    local function pulse(b)
+        local scale=b and b:FindFirstChildOfClass("UIScale")
+        if scale then
+            scale.Scale=.94
+            TweenService:Create(scale,TweenInfo.new(.18,Enum.EasingStyle.Quad),{Scale=1}):Play()
+        end
+    end
+    local function resizePanel(force)
+        if not actionPanel then return end
+        local cam=workspace.CurrentCamera
+        local vp=cam and cam.ViewportSize or Vector2.new(390,650)
+        if not force and vp==lastViewport then return end
+        lastViewport=vp
+        local width=math.clamp(math.floor(vp.X*.43),154,252)
+        local height=math.min(360,math.max(100,math.floor(vp.Y*.64)))
+        actionPanel.Size=UDim2.fromOffset(width,collapsed and 42 or height)
+        actionList.Visible=not collapsed
+    end
+    local actions={
+        {"Shot","Shot"}, {"Shot Flash","Shot Flash"},
+        {"Singularity Beam","Beam"}, {"Painless Rain","Rain"},
+        {"Attack Two","Attack Two"}, {"Ka-Boom","Ka-Boom"},
+        {"Warp Flash","Warp Flash"}, {"Spawn Ball","Spawn Ball"},
+        {"Clear Balls","Clear Balls"}, {"Taunt","Taunt"},
+        {"Mode","Mode"}, {"Wings","Wings"}, {"Shield","Shield"},
+    }
+    local function openPanel()
+        if actionGui and actionGui.Parent then return end
+        destroyPanel()
+        local previous=playerGui:FindFirstChild("XLCentLC")
+        if previous then previous:Destroy() end
+        actionGui=Instance.new("ScreenGui")
+        actionGui.Name="XLCentLC"
+        actionGui.ResetOnSpawn=false
+        actionGui.DisplayOrder=49 -- Main XL menu remains above the action controls.
+        actionGui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+        actionGui.Parent=playerGui
+        actionPanel=glass(actionGui,UDim2.fromOffset(228,340),UDim2.new(1,-8,0,8))
+        actionPanel.AnchorPoint=Vector2.new(1,0)
+        actionPanel.ClipsDescendants=true
+        local label=Instance.new("TextLabel",actionPanel)
+        label.BackgroundTransparency=1
+        label.Size=UDim2.new(1,-92,0,42)
+        label.Position=UDim2.fromOffset(10,0)
+        label.Text="LC"
+        label.TextColor3=Color3.new(1,1,1)
+        label.TextXAlignment=Enum.TextXAlignment.Left
+        label.Font=Enum.Font.GothamBold
+        label.TextSize=14
+        collapseBtn=makeButton(actionPanel,"-",UDim2.fromOffset(42,34),UDim2.new(1,-88,0,4))
+        collapseBtn.Activated:Connect(function()
+            collapsed=not collapsed
+            collapseBtn.Text=collapsed and "+" or "-"
+            resizePanel(true)
+        end)
+        local closeBtn=makeButton(actionPanel,"X",UDim2.fromOffset(42,34),UDim2.new(1,-44,0,4))
+        closeBtn.Activated:Connect(function() if not closed then masterSwitch(false,true) end end)
+        actionList=Instance.new("ScrollingFrame",actionPanel)
+        actionList.Size=UDim2.new(1,-12,1,-48)
+        actionList.Position=UDim2.fromOffset(6,44)
+        actionList.BackgroundTransparency=1
+        actionList.BorderSizePixel=0
+        actionList.ScrollBarThickness=3
+        actionList.ScrollBarImageColor3=GREEN
+        actionList.ScrollingDirection=Enum.ScrollingDirection.Y
+        actionList.CanvasSize=UDim2.new()
+        actionList.AutomaticCanvasSize=Enum.AutomaticSize.Y
+        actionList.ClipsDescendants=true
+        local grid=Instance.new("UIGridLayout",actionList)
+        grid.CellSize=UDim2.new(.5,-4,0,46)
+        grid.CellPadding=UDim2.fromOffset(4,5)
+        grid.FillDirectionMaxCells=2
+        grid.SortOrder=Enum.SortOrder.LayoutOrder
+        for i,item in ipairs(actions) do
+            local name,caption=item[1],item[2]
+            local b=makeButton(actionList,caption,UDim2.fromOffset(90,46),UDim2.new())
+            b.LayoutOrder=i
+            b.TextSize=12
+            b.TextWrapped=true
+            actionButtons[name]=b
+            if name=="Mode" then modeBtn=b elseif name=="Wings" then wingsBtn=b elseif name=="Shield" then shieldBtn=b end
+            b.Activated:Connect(function()
+                pulse(b)
+                trigger(name)
+            end)
+        end
+        refreshButtons()
+        resizePanel(true)
+    end
+    -- Only the master switch is in the main Troll page.
+    masterSwitch=toggle(troll,"LC Mode",false,function(v)
+        enabled=v
+        if v then
+            openPanel()
+            if not rig then setup(Player.Character) end
+        else
+            destroyPanel()
+            clearRig()
+        end
+    end)
+    wingsEntry=registerSetting(troll,"Wings",true,setWings)
+    shieldEntry=registerSetting(troll,"Shield",false,setShield)
+    modeEntry=registerSetting(troll,"LC Color Mode",1,applyMode)
+    local keyActions={
+        [Enum.KeyCode.Z]="Shot Flash", [Enum.KeyCode.X]="Singularity Beam",
+        [Enum.KeyCode.C]="Painless Rain", [Enum.KeyCode.V]="Attack Two",
+        [Enum.KeyCode.B]="Ka-Boom", [Enum.KeyCode.R]="Warp Flash",
+        [Enum.KeyCode.H]="Taunt", [Enum.KeyCode.J]="Spawn Ball",
+        [Enum.KeyCode.L]="Clear Balls", [Enum.KeyCode.M]="Mode",
+        [Enum.KeyCode.N]="Shield",
+    }
+    track(UIS.InputBegan:Connect(function(input,processed)
+        if processed or closed or not enabled or UIS:GetFocusedTextBox() then return end
+        if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+        local name=keyActions[input.KeyCode]
+        if name then pulse(actionButtons[name]); trigger(name) end
+    end))
+    track(Player.CharacterRemoving:Connect(function() clearRig() end))
+    track(RunService.RenderStepped:Connect(function()
+        if closed or not enabled then return end
+        resizePanel(false)
+        if not rig or rig.char~=Player.Character or not rig.root.Parent or not folder or not folder.Parent then
+            if not setup(Player.Character) then return end
+        end
+        if rig.hum.Health<=0 then clearRig(); return end
+        local t=os.clock()
+        local color=palettes[mode][2]
+        local base=rig.torso.CFrame
+        for _,w in ipairs(wings) do
+            local flap=math.sin(t*3+w.i*.16)*.16
+            w.part.CFrame=base*CFrame.new(w.side*(.65+w.i*.42),.65-w.i*.12,.65)*CFrame.Angles(flap,0,w.side*(-.95+w.i*.11))
+            w.part.Color=color; w.part.Transparency=wingsOn and .1 or 1
+        end
+        shield.CFrame=base; shield.Color=color; shield.Transparency=shieldOn and .65 or 1
+        visualizer.CFrame=rig.root.CFrame*CFrame.new(0,-2.7,0)*CFrame.Angles(0,0,math.pi/2)
+        visualizer.Color=color
+        for i,p in ipairs(balls) do
+            local angle=t*1.8+i*math.pi*2/math.max(1,#balls)
+            p.Position=base.Position+Vector3.new(math.cos(angle)*3,1+math.sin(t*3+i)*.4,math.sin(angle)*3)
+            p.Color=color
+        end
+        for i=#bursts,1,-1 do
+            local b=bursts[i]; local a=(t-b.start)/b.life
+            if a>=1 or not b.part.Parent then b.part:Destroy(); table.remove(bursts,i)
+            else b.part.Size=b.size:Lerp(b.to,a); b.part.Transparency=b.alpha+(1-b.alpha)*a end
+        end
+        local phase=action and math.clamp((t-actionAt)/.65,0,1) or 1
+        local wave=math.sin(phase*math.pi)
+        if phase>=1 then action=nil end
+        for motor,saved in pairs(pose) do
+            if motor.Parent then
+                local right=motor.Name:find("Right")~=nil
+                local neck=motor.Name=="Neck"
+                local sway=math.sin(t*4)*(taunt==0 and .04 or .25)
+                if neck then motor.C0=saved*CFrame.Angles(sway*.3,0,sway*.25)
+                else motor.C0=saved*CFrame.Angles(-wave*(right and 1.1 or .5)+sway,0,(right and 1 or -1)*(.12+wave*.18)) end
+            end
+        end
+    end))
+end
+
 -- Anti-fling: only suppress contact between our character and other characters.
 -- Client-side protection is best-effort, not a server-side security guarantee.
 local AntiFling = false
@@ -1600,6 +1930,7 @@ cleanup = function()
     if scaleTween then scaleTween:Cancel() end
     if modalTween then modalTween:Cancel() end
     if closeColorPicker then closeColorPicker() end
+    if stopLC then stopLC() end
     Flying,Noclip,InfiniteJump,FlingEnabled = false,false,false,false
     clearContact()
     for _,connection in ipairs(connections) do connection:Disconnect() end
@@ -1634,7 +1965,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.10.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.11.1] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
