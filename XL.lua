@@ -1,7 +1,7 @@
--- XL Cent v1.17.0: Direct Walk Speed and Jump Power inputs; legacy config migration
+-- XL Cent v1.18.1: Standalone local movement preferences
 local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.17.0
+-- XL Cent v1.18.1
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -12,11 +12,14 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.17.0"
+local VERSION = "v1.18.1"
 
 local Speed = 16
 local Jump = 50
 local FlySpeed = 50
+local movementPreferences = {}
+local movementApplied = setmetatable({}, {__mode = "k"})
+local studioMovementTest = RunService:IsStudio()
 local Flying = false
 local Noclip = false
 local InfiniteJump = false
@@ -55,12 +58,42 @@ local function getHumanoid()
     return c and c:FindFirstChildOfClass("Humanoid")
 end
 
-local function updateMovement()
+local function movementRestricted(hum)
+    return Player:GetAttribute("XLMovementRestricted") == true
+        or hum:GetAttribute("XLMovementRestricted") == true
+end
+
+local function applyMovementPreference(hum, setting, value, enforce)
+    if not hum or not hum.Parent or hum.Health <= 0 or movementRestricted(hum) then return end
+    local state = movementApplied[hum]
+    if not state then
+        state = {original = {WalkSpeed=hum.WalkSpeed, JumpPower=hum.JumpPower, UseJumpPower=hum.UseJumpPower}, values={}}
+        movementApplied[hum] = state
+    end
+    if not enforce and state.values[setting] == value then return end
+    if setting == "JumpPower" and not hum.UseJumpPower then hum.UseJumpPower = true end
+    if hum[setting] ~= value then hum[setting] = value end
+    state.values[setting] = value
+end
+
+local function updateMovement(setting, value)
+    movementPreferences[setting] = value
     local hum = getHumanoid()
-    if not hum then return end
-    hum.WalkSpeed = Speed
-    hum.UseJumpPower = true
-    hum.JumpPower = Jump
+    if hum then applyMovementPreference(hum, setting, value, true) end
+end
+
+local function restoreLocalMovement(hum)
+    local state = hum and movementApplied[hum]
+    if not state then return end
+    movementApplied[hum] = nil
+    if not hum.Parent or movementRestricted(hum) then return end
+    if state.values.WalkSpeed ~= nil and hum.WalkSpeed == state.values.WalkSpeed then
+        hum.WalkSpeed = state.original.WalkSpeed
+    end
+    if state.values.JumpPower ~= nil and hum.JumpPower == state.values.JumpPower then
+        hum.JumpPower = state.original.JumpPower
+        if hum.UseJumpPower then hum.UseJumpPower = state.original.UseJumpPower end
+    end
 end
 
 
@@ -699,10 +732,6 @@ local function detach()
     if boundHum and boundHum.Parent and original then
         boundHum.AutoRotate = original.AutoRotate
         boundHum.PlatformStand = original.PlatformStand
-        boundHum.WalkSpeed = original.WalkSpeed
-        boundHum.JumpPower = original.JumpPower
-        boundHum.JumpHeight = original.JumpHeight
-        boundHum.UseJumpPower = original.UseJumpPower
         if flightWasActive and not original.PlatformStand then
             boundHum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
@@ -726,7 +755,6 @@ local function bindCharacter()
     boundCharacter, boundHum, boundRoot = char,hum,root
     original = {AutoRotate=hum.AutoRotate,PlatformStand=hum.PlatformStand,WalkSpeed=hum.WalkSpeed,
         JumpPower=hum.JumpPower,JumpHeight=hum.JumpHeight,UseJumpPower=hum.UseJumpPower}
-    updateMovement()
     return hum,root
 end
 local function flightAxes(hum,cf)
@@ -757,6 +785,11 @@ end
 local function updatePhysics(dt)
     local hum,root = bindCharacter()
     if not hum or not root or hum.Health <= 0 then return end
+    -- Apply explicit preferences once per character. Only Studio test sessions
+    -- continuously enforce them; live server movement restrictions take priority.
+    for setting,value in pairs(movementPreferences) do
+        applyMovementPreference(hum, setting, value, studioMovementTest)
+    end
     if Flying then
         -- Flight pose based on the supplied Bases Menu reference.
         -- Keep the existing mobile camera-relative joystick input.
@@ -929,12 +962,12 @@ do
 end
 
 section(movement,"SETTINGS")
-numberField(movement,"Walk Speed",8,80,16,function(v) Speed=v; if boundHum then updateMovement() end end)
+numberField(movement,"Walk Speed",8,80,16,function(v) Speed=v; updateMovement("WalkSpeed",v) end)
 configControls[#configControls].legacyKey = movement.Name .. "/Speed Multiplier"
 configControls[#configControls].migrate = function(v)
     if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*16,8,80) end
 end
-numberField(movement,"Jump Power",25,250,50,function(v) Jump=v; if boundHum then updateMovement() end end)
+numberField(movement,"Jump Power",25,250,50,function(v) Jump=v; updateMovement("JumpPower",v) end)
 configControls[#configControls].legacyKey = movement.Name .. "/Jump Multiplier"
 configControls[#configControls].migrate = function(v)
     if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*50,25,250) end
@@ -2138,6 +2171,7 @@ track(RunService.RenderStepped:Connect(resize))
 cleanup = function()
     if closed then return end
     closed = true
+    for hum in pairs(movementApplied) do restoreLocalMovement(hum) end
     print("[XL Cent] GUI destroyed; session closed.")
     transitionId += 1
     if windowTween then windowTween:Cancel() end
@@ -2179,7 +2213,7 @@ end, function(err)
 end)
 if not ok then
     if startupGui then pcall(function() startupGui:Destroy() end) end
-    warn("[XL Cent v1.17.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.18.1] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
