@@ -15,7 +15,7 @@ local VERSION = "v1.4"
 
 local Speed = 1
 local Jump = 1
-local FlySpeed = 45
+local FlySpeed = 50
 local Flying = false
 local Noclip = false
 local InfiniteJump = false
@@ -29,8 +29,10 @@ local cleanup
 local controls
 -- Never block the GUI on loading Roblox's movement module.
 local controlsLoading = false
+local nextControlsAttempt = 0
 local function loadControls()
-    if controls or controlsLoading then return end
+    if controls or controlsLoading or os.clock() < nextControlsAttempt then return end
+    nextControlsAttempt = os.clock() + 5
     controlsLoading = true
     task.spawn(function()
         local ok, result = pcall(function()
@@ -118,22 +120,31 @@ Top.Size = UDim2.new(1,0,0,55)
 Top.BackgroundTransparency = 1
 Top.Parent = Main
 
--- One two-line header label keeps the version attached to the title.
 local Title = Instance.new("TextLabel")
-Title.Name = "TitleAndVersion"
-Title.Size = UDim2.new(1,-115,0,47)
-Title.Position = UDim2.fromOffset(18,4)
+Title.Name = "Title"
+Title.Size = UDim2.new(1,-115,0,23)
+Title.Position = UDim2.fromOffset(18,7)
 Title.BackgroundTransparency = 1
-Title.RichText = true
-Title.Text = '<font size="18"><b>XL Cent</b></font>\n<font size="14" color="#BFC7C3">' .. VERSION .. '</font>'
+Title.Text = "XL Cent"
 Title.TextColor3 = Color3.new(1,1,1)
-Title.Font = Enum.Font.GothamMedium
+Title.Font = Enum.Font.GothamBold
 Title.TextSize = 18
 Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.TextYAlignment = Enum.TextYAlignment.Center
-Title.TextWrapped = false
 Title.ZIndex = 4
 Title.Parent = Top
+
+local versionLabel = Instance.new("TextLabel")
+versionLabel.Name = "Version"
+versionLabel.Size = UDim2.new(1,-115,0,18)
+versionLabel.Position = UDim2.fromOffset(18,30)
+versionLabel.BackgroundTransparency = 1
+versionLabel.Text = VERSION
+versionLabel.TextColor3 = Color3.fromRGB(191,199,195)
+versionLabel.Font = Enum.Font.GothamMedium
+versionLabel.TextSize = 14
+versionLabel.TextXAlignment = Enum.TextXAlignment.Left
+versionLabel.ZIndex = 4
+versionLabel.Parent = Top
 
 local GREEN = Color3.fromRGB(38,172,105)
 local function makeButton(parent, text, size, position)
@@ -564,7 +575,7 @@ end
 -- removed when the corresponding feature is disabled or the character changes.
 local boundCharacter, boundHum, boundRoot
 local original, collisionStates = nil, {}
-local attachment, lift, facing
+local lift
 local flightWasActive = false
 local closed = false
 local function destroy(obj)
@@ -577,8 +588,8 @@ local function restoreCollisions()
     table.clear(collisionStates)
 end
 local function detach()
-    destroy(lift); destroy(facing); destroy(attachment)
-    lift, facing, attachment = nil,nil,nil
+    destroy(lift)
+    lift = nil
     restoreCollisions()
     if boundHum and boundHum.Parent and original then
         boundHum.AutoRotate = original.AutoRotate
@@ -613,14 +624,6 @@ local function bindCharacter()
     updateMovement()
     return hum,root
 end
-local function getAttachment(root)
-    if not attachment then
-        attachment = Instance.new("Attachment")
-        attachment.Name = "ECMovementAttachment"
-        attachment.Parent = root
-    end
-    return attachment
-end
 local function flightAxes(hum,cf)
     if UIS:GetFocusedTextBox() then return 0,0,0 end
     local move
@@ -637,6 +640,11 @@ local function flightAxes(hum,cf)
         flat = flat.Magnitude > 0.001 and flat.Unit or Vector3.new(0,0,-1)
         local right = flat:Cross(Vector3.yAxis)
         forward,side = hum.MoveDirection:Dot(flat),hum.MoveDirection:Dot(right)
+        if UIS.KeyboardEnabled then
+            local f = (UIS:IsKeyDown(Enum.KeyCode.W) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.S) and 1 or 0)
+            local r = (UIS:IsKeyDown(Enum.KeyCode.D) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.A) and 1 or 0)
+            if f ~= 0 or r ~= 0 then forward,side = f,r end
+        end
     end
     local vertical = (UIS:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 1 or 0)
     return forward,side,vertical
@@ -645,48 +653,32 @@ local function updatePhysics(dt)
     local hum,root = bindCharacter()
     if not hum or not root or hum.Health <= 0 then return end
     if Flying then
+        -- BodyVelocity flight, following Flor1x's supplied Super-Hub reference.
+        -- No orientation constraints, custom animations, sounds or on-screen buttons.
         if not lift then
-            lift = Instance.new("LinearVelocity")
+            lift = Instance.new("BodyVelocity")
             lift.Name = "XLFlightVelocity"
-            lift.Attachment0 = getAttachment(root)
-            lift.RelativeTo = Enum.ActuatorRelativeTo.World
-            lift.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-            lift.ForceLimitsEnabled = false
-            lift.VectorVelocity = Vector3.zero
+            lift.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            lift.Velocity = Vector3.zero
             lift.Parent = root
-            facing = Instance.new("AlignOrientation")
-            facing.Name = "XLFlightOrientation"
-            facing.Mode = Enum.OrientationAlignmentMode.OneAttachment
-            facing.Attachment0 = getAttachment(root)
-            facing.Responsiveness = 35
-            facing.MaxTorque = math.huge
-            facing.CFrame = root.CFrame.Rotation
-            facing.Parent = root
-            hum.AutoRotate = false
-            hum.PlatformStand = true
         end
         local cam = workspace.CurrentCamera
         if cam then
             local cf = cam.CFrame
-            local forward,side,vertical = flightAxes(hum,cf)
-            local dir = cf.LookVector*forward + cf.RightVector*side + Vector3.yAxis*vertical
-            if dir.Magnitude > 1 then dir=dir.Unit end
-            lift.VectorVelocity = dir * FlySpeed
-            -- Remain upright; camera pitch changes travel direction only.
-            local flat = Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
-            if flat.Magnitude > 0.001 then
-                facing.CFrame = CFrame.lookAt(Vector3.zero,flat.Unit)
-            end
+            -- PlayerModule supplies camera-local input; MoveDirection is world-space.
+            local forward,side = flightAxes(hum,cf)
+            local dir = cf.LookVector * forward + cf.RightVector * side
+            if dir.Magnitude > 1 then dir = dir.Unit end
+            lift.Velocity = dir * FlySpeed
         else
-            lift.VectorVelocity = Vector3.zero
+            lift.Velocity = Vector3.zero
         end
     elseif flightWasActive then
-        destroy(lift); destroy(facing); destroy(attachment); lift,facing,attachment=nil,nil,nil
+        destroy(lift)
+        lift = nil
         root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
         hum.AutoRotate = original.AutoRotate
         hum.PlatformStand = original.PlatformStand
-        if not original.PlatformStand then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
     end
     flightWasActive = Flying
     if Noclip then
@@ -709,7 +701,7 @@ toggle(movement,"Infinite Jump",false,function(enabled) InfiniteJump = enabled e
 section(movement,"SETTINGS")
 slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; updateMovement() end)
 slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; updateMovement() end)
-slider(movement,"Fly Speed",10,300,45,function(v) FlySpeed=v end)
+slider(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
     if InfiniteJump and not Flying then
@@ -719,10 +711,10 @@ track(UIS.JumpRequest:Connect(function()
 end))
 
 local troll = Pages.Troll
-section(troll,"TESTING EFFECTS")
+
 -- Touch-only mechanics adapted from the supplied Macw1u Touch Fling v7.
 -- No direct-player targeting, teleportation, or separate spin toggle.
-local flingSwitch, flingStatus
+local flingSwitch
 local flingGeneration = 0
 local flingProperties = {}
 local flingAddedConnection
@@ -734,11 +726,6 @@ local CONFIG = {Density = math.huge}
 local function getStrength() return 10 ^ (3 + 6 * state.power) end
 local function getRoot(char)
     return char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
-end
-local function setFlingStatus(message, enabled)
-    if not flingStatus or not flingStatus.Parent then return end
-    flingStatus.Text = message
-    flingStatus.TextColor3 = enabled and GREEN or Color3.fromRGB(180,180,185)
 end
 local function clearContact()
     flingGeneration += 1
@@ -815,18 +802,9 @@ end
 flingSwitch = toggle(troll,"Fling",false,function(enabled)
     FlingEnabled = enabled
     bindContact()
-    setFlingStatus(enabled and "Touch Fling active." or "Off.",enabled)
+
 end)
-flingStatus = Instance.new("TextLabel")
-flingStatus.Size = UDim2.new(1,-4,0,32)
-flingStatus.BackgroundTransparency = 1
-flingStatus.Font = Enum.Font.Gotham
-flingStatus.TextSize = 12
-flingStatus.TextWrapped = true
-flingStatus.TextXAlignment = Enum.TextXAlignment.Left
-flingStatus.Parent = troll
-order(troll,flingStatus)
-setFlingStatus("Off.",false)
+
 
 -- Anti-fling: only suppress contact between our character and other characters.
 -- Client-side protection is best-effort, not a server-side security guarantee.
@@ -910,7 +888,7 @@ refresh.Activated:Connect(function()
 end)
 
 -- Visual debug overlays for explicitly tagged targets in your own experience.
--- Tag an NPC or test character model XL_VisualTarget or XL_FlingTarget in Studio.
+-- Player highlights follow the supplied Super-Hub reference. Tagged test models also work.
 local CollectionService = game:GetService("CollectionService")
 local V = {
     esp=false, names=true, distance=true, health=true, boxes=false,
@@ -918,20 +896,18 @@ local V = {
     chams=false, chamsThrough=true, chamsHue=145, chamsRange=250,
     fillOpacity=0.35, outlineOpacity=1,
 }
-local visualFolder = Instance.new("Folder")
-visualFolder.Name = "XLVisuals"
-visualFolder.Parent = GUI
+local worldVisualFolder = Instance.new("Folder")
+worldVisualFolder.Name = "XLWorldVisuals"
+worldVisualFolder.Parent = workspace
 local visualsByModel = {}
 local function clearVisuals()
     for model, entry in pairs(visualsByModel) do
-        entry.folder:Destroy(); visualsByModel[model] = nil
+        entry.billboard:Destroy(); entry.cham:Destroy(); entry.worldFolder:Destroy(); visualsByModel[model] = nil
     end
 end
 local function makeVisual(model, root)
-    local folder = Instance.new("Folder", visualFolder)
-    folder.Name = "Target"
-    local billboard = Instance.new("BillboardGui", folder)
-    billboard.Name = "ESPLabel"
+    local billboard = Instance.new("BillboardGui", playerGui)
+    billboard.Name = "XLESPLabel"
     billboard.Adornee = root
     billboard.Size = UDim2.fromOffset(180,54)
     billboard.StudsOffsetWorldSpace = Vector3.new(0,3.5,0)
@@ -943,13 +919,17 @@ local function makeVisual(model, root)
     label.Font = Enum.Font.GothamMedium
     label.TextSize = 13
     label.TextWrapped = true
-    local box = Instance.new("SelectionBox", folder)
+    local worldFolder = Instance.new("Folder", worldVisualFolder)
+    local box = Instance.new("SelectionBox", worldFolder)
     box.Adornee = model
     box.LineThickness = 0.035
     box.SurfaceTransparency = 1
-    local cham = Instance.new("Highlight", folder)
+    local cham = Instance.new("Highlight")
+    cham.Name = "XLHighlight"
     cham.Adornee = model
-    local entry = {folder=folder, billboard=billboard, label=label, box=box, cham=cham}
+    cham.Enabled = false
+    cham.Parent = model
+    local entry = {worldFolder=worldFolder, billboard=billboard, label=label, box=box, cham=cham}
     visualsByModel[model] = entry
     return entry
 end
@@ -958,10 +938,17 @@ local function updateVisuals()
     local cam = workspace.CurrentCamera
     if not cam then clearVisuals(); return end
     local targets = {}
+    -- Ordinary player characters, as in the supplied reference.
+    for _, other in ipairs(Players:GetPlayers()) do
+        local model = other.Character
+        if other ~= Player and model and model:IsDescendantOf(workspace) then
+            targets[model] = other.DisplayName
+        end
+    end
     for _, tag in ipairs({"XL_VisualTarget", "XL_FlingTarget"}) do
         for _, model in ipairs(CollectionService:GetTagged(tag)) do
             if model:IsA("Model") and model ~= Player.Character and model:IsDescendantOf(workspace) then
-                targets[model] = true
+                targets[model] = targets[model] or model.Name
             end
         end
     end
@@ -981,7 +968,7 @@ local function updateVisuals()
                 local espColor = Color3.fromHSV(V.espHue/360,0.75,1)
                 local chamColor = Color3.fromHSV(V.chamsHue/360,0.75,1)
                 local lines = {}
-                if V.names then table.insert(lines,model.Name) end
+                if V.names then table.insert(lines,targets[model]) end
                 if V.distance then table.insert(lines,string.format("%.0f studs",dist)) end
                 if V.health and hum then table.insert(lines,string.format("HP %.0f / %.0f",hum.Health,hum.MaxHealth)) end
                 entry.label.Text = table.concat(lines,"\n")
@@ -989,17 +976,20 @@ local function updateVisuals()
                 entry.billboard.Enabled = showESP and #lines > 0
                 entry.box.Visible = showESP and V.boxes
                 entry.box.Color3 = espColor
-                entry.cham.Enabled = showChams
-                entry.cham.FillColor = chamColor
-                entry.cham.OutlineColor = chamColor
-                entry.cham.FillTransparency = 1-V.fillOpacity
-                entry.cham.OutlineTransparency = 1-V.outlineOpacity
-                entry.cham.DepthMode = V.chamsThrough and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+                -- ESP alone also highlights the character, like the reference.
+                -- When both toggles are on, Chams settings take priority.
+                entry.cham.Enabled = showESP or showChams
+                entry.cham.FillColor = showChams and chamColor or espColor
+                entry.cham.OutlineColor = showChams and chamColor or Color3.new(1,1,1)
+                entry.cham.FillTransparency = showChams and (1-V.fillOpacity) or 0.5
+                entry.cham.OutlineTransparency = showChams and (1-V.outlineOpacity) or 0
+                local through = (showChams and V.chamsThrough) or (not showChams and V.espThrough)
+                entry.cham.DepthMode = through and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
             end
         end
     end
     for model, entry in pairs(visualsByModel) do
-        if not keep[model] then entry.folder:Destroy(); visualsByModel[model] = nil end
+        if not keep[model] then entry.billboard:Destroy(); entry.cham:Destroy(); entry.worldFolder:Destroy(); visualsByModel[model] = nil end
     end
 end
 
@@ -1021,7 +1011,7 @@ slider(visuals,"Chams Color Hue",0,360,145,function(v) V.chamsHue=v end)
 slider(visuals,"Fill Opacity",0,1,0.35,function(v) V.fillOpacity=v end)
 slider(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
 slider(visuals,"Chams Range (studs)",25,1000,250,function(v) V.chamsRange=v end)
-section(visuals,"TAGGED TEST TARGETS")
+
 
 local antiElapsed, visualElapsed = 0,0
 track(RunService.Heartbeat:Connect(function(dt)
@@ -1037,7 +1027,7 @@ track(Player.CharacterRemoving:Connect(function()
     clearContact()
     FlingEnabled = false
     flingSwitch(false,false)
-    setFlingStatus("Off after respawn.",false)
+
     detach()
 end))
 track(RunService.PreSimulation:Connect(function(dt)
@@ -1059,6 +1049,7 @@ cleanup = function()
     clearAnti()
     V.esp,V.chams = false,false
     clearVisuals()
+    worldVisualFolder:Destroy()
     detach()
 end
 GUI.Destroying:Connect(cleanup)
@@ -1079,7 +1070,7 @@ if not animationOK then
     warn("[XL Cent] Opening animation failed: " .. tostring(animationError))
 end
 loadControls()
-print("XL Cent "..VERSION.." loaded (startup fix).")
+print("XL Cent "..VERSION.." loaded.")
 end, function(err)
     return tostring(err)
 end)
