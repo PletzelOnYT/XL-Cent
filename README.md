@@ -2,7 +2,7 @@
 
 **Current version: v1.18.1**
 
-A lightweight, standalone Roblox interface for movement testing and visual diagnostics, designed for mobile and PC.
+A lightweight, standalone Roblox interface for haks :D, designed for mobile and PC.
 
 ## Setup
 
