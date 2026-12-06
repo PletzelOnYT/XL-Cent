@@ -1,6 +1,6 @@
--- XL Cent v1.16.1: Fling death cleanup
+-- XL Cent v1.16.2: Fling respawn state preservation
 local ok, startupError = xpcall(function()
--- XL Cent v1.16.1
+-- XL Cent v1.16.2
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.16.1"
+local VERSION = "v1.16.2"
 
 local Speed = 1
 local Jump = 1
@@ -940,6 +940,8 @@ local flingGeneration = 0
 local flingProperties = {}
 local flingAddedConnection
 local flingDeathConnection
+local flingBoundCharacter, flingBoundHumanoid
+local flingRemovingCharacter
 local pendingRoot, pendingVelocity
 local flingThread
 local state = {power = 1}
@@ -951,6 +953,7 @@ local function getRoot(char)
 end
 local function clearContact()
     flingGeneration += 1
+    flingBoundCharacter, flingBoundHumanoid = nil, nil
     if flingThread then
         pcall(task.cancel, flingThread)
         flingThread = nil
@@ -977,21 +980,17 @@ local function clearContact()
     end
     table.clear(flingProperties)
 end
-local function stopContact()
-    FlingEnabled = false
-    clearContact()
-    if flingSwitch and not closed then flingSwitch(false,false) end
-end
 local function bindContact()
     clearContact()
-    if not FlingEnabled then return end
+    if closed or not FlingEnabled then return end
     local char = Player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not char or not char.Parent or not hum or hum.Health <= 0 then
-        stopContact()
+    if not char or char == flingRemovingCharacter or not char.Parent or not hum or hum.Health <= 0 then
         return
     end
-    flingDeathConnection = hum.Died:Connect(stopContact)
+    flingBoundCharacter, flingBoundHumanoid = char, hum
+    -- Death releases the old character without changing the user's toggle.
+    flingDeathConnection = hum.Died:Connect(clearContact)
     local generation = flingGeneration
     local function active()
         return not closed and FlingEnabled and generation == flingGeneration
@@ -1038,6 +1037,17 @@ local function bindContact()
             end
         end
     end)
+end
+local function refreshContactBinding()
+    if closed or not FlingEnabled then return end
+    local char = Player.Character
+    if char ~= flingRemovingCharacter then flingRemovingCharacter = nil end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or char == flingRemovingCharacter or not char.Parent or not hum or hum.Health <= 0 then
+        if flingBoundCharacter then clearContact() end
+        return
+    end
+    if flingBoundCharacter ~= char or flingBoundHumanoid ~= hum then bindContact() end
 end
 flingSwitch = toggle(troll,"Fling",false,function(enabled)
     FlingEnabled = enabled
@@ -2063,8 +2073,8 @@ do
         if type(data)~="table" then return end
         for _,entry in ipairs(configControls) do
             local v = data[entry.key]
-            -- Fling is manual-only; loading a saved profile must not activate it.
-            if entry.key == troll.Name .. "/Fling" then v = false end
+            -- Fling is manual-only; loading a profile leaves the current toggle alone.
+            if entry.key == troll.Name .. "/Fling" then v = nil end
             if v==nil and entry.migrate and entry.legacyKey then v=entry.migrate(data[entry.legacyKey]) end
             if v~=nil and type(v)==type(entry.value) then
                 local ok,err = pcall(entry.apply,v)
@@ -2086,16 +2096,23 @@ end
 local antiElapsed, visualElapsed = 0,0
 track(RunService.Heartbeat:Connect(function(dt)
     if closed then return end
+    refreshContactBinding()
     antiElapsed = antiElapsed + dt
     visualElapsed = visualElapsed + dt
     if AntiFling and antiElapsed >= 0.35 then antiElapsed = 0; updateAnti() end
     if (V.esp or V.chams) and visualElapsed >= 0.10 then visualElapsed = 0; updateVisuals() end
 end))
 
-track(Player.CharacterRemoving:Connect(function()
+track(Player.CharacterRemoving:Connect(function(character)
+    flingRemovingCharacter = character
     clearAnti()
-    stopContact()
+    clearContact()
     detach()
+end))
+track(Player.CharacterAdded:Connect(function(character)
+    if character ~= flingRemovingCharacter then flingRemovingCharacter = nil end
+    -- The heartbeat also retries if the new Humanoid is not ready yet.
+    refreshContactBinding()
 end))
 track(RunService.PreSimulation:Connect(function(dt)
     if not closed then updatePhysics(dt) end
@@ -2143,7 +2160,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.16.1] Startup failed: " .. startupError)
+    warn("[XL Cent v1.16.2] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
