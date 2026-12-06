@@ -1,4 +1,4 @@
--- XL Cent
+-- XL Cent V4
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Camera-relative flight and server-authorized touch fling.
@@ -54,7 +54,10 @@ GUI.Name = "XLCent"
 GUI.ResetOnSpawn = false
 GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-GUI.Parent = Player:WaitForChild("PlayerGui")
+local playerGui = Player:WaitForChild("PlayerGui")
+local previous = playerGui:FindFirstChild("XLCent")
+if previous then previous:Destroy() end
+GUI.Parent = playerGui
 
 local function corner(obj, radius)
     local c = Instance.new("UICorner")
@@ -265,18 +268,18 @@ track(UIS.InputEnded:Connect(function(input)
 end))
 
 local Sidebar = Instance.new("Frame")
-Sidebar.Size = UDim2.new(0,115,1,-70)
+Sidebar.Size = UDim2.new(0,112,1,-70)
 Sidebar.Position = UDim2.fromOffset(12,58)
 Sidebar.BackgroundTransparency = 1
 Sidebar.Parent = Main
 
 local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1,-145,1,-75)
-Content.Position = UDim2.fromOffset(130,62)
+Content.Size = UDim2.new(1,-147,1,-75)
+Content.Position = UDim2.fromOffset(132,62)
 Content.BackgroundTransparency = 1
 Content.Parent = Main
 
-local Categories = {"Movement","Troll","Tools"}
+local Categories = {"Movement","Troll","Tools","Visuals"}
 local Pages = {}
 local Active = nil
 
@@ -286,14 +289,22 @@ for i,name in ipairs(Categories) do
     page.BackgroundTransparency = 1
     page.BorderSizePixel = 0
     page.ScrollBarThickness = 3
+    page.ScrollingDirection = Enum.ScrollingDirection.Y
+    page.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+    page.ClipsDescendants = true
     page.ScrollBarImageColor3 = Color3.new(1,1,1)
     page.CanvasSize = UDim2.new(0,0,0,0)
     page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     page.Visible = false
     page.Parent = Content
 
+    local padding = Instance.new("UIPadding", page)
+    padding.PaddingLeft = UDim.new(0,5)
+    padding.PaddingRight = UDim.new(0,5)
+    padding.PaddingTop = UDim.new(0,4)
+    padding.PaddingBottom = UDim.new(0,8)
     local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0,10)
+    layout.Padding = UDim.new(0,7)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
     layout.Parent = page
 
@@ -301,8 +312,8 @@ for i,name in ipairs(Categories) do
 
     local tab = makeButton(
         Sidebar,name,
-        UDim2.new(1,-5,0,40),
-        UDim2.fromOffset(0,(i-1)*49)
+        UDim2.new(1,-7,0,37),
+        UDim2.fromOffset(2,(i-1)*45)
     )
 
     tab.Activated:Connect(function()
@@ -327,7 +338,7 @@ end
 
 local function section(parent, name)
     local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1,-8,0,30)
+    label.Size = UDim2.new(1,-4,0,24)
     label.BackgroundTransparency = 1
     label.Text = name
     label.TextColor3 = Color3.new(1,1,1)
@@ -339,7 +350,7 @@ local function section(parent, name)
 end
 
 local function slider(parent, name, minimum, maximum, initial, callback)
-    local holder = glass(parent,UDim2.new(1,-8,0,72),UDim2.new())
+    local holder = glass(parent,UDim2.new(1,-4,0,64),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
@@ -355,7 +366,7 @@ local function slider(parent, name, minimum, maximum, initial, callback)
 
     local bar = Instance.new("Frame")
     bar.Size = UDim2.new(1,-24,0,6)
-    bar.Position = UDim2.fromOffset(12,48)
+    bar.Position = UDim2.fromOffset(12,42)
     bar.BackgroundColor3 = Color3.fromRGB(65,65,70)
     bar.Parent = holder
     corner(bar,5)
@@ -428,7 +439,7 @@ local function slider(parent, name, minimum, maximum, initial, callback)
 end
 
 local function toggle(parent,name,initial,callback)
-    local holder = glass(parent,UDim2.new(1,-8,0,48),UDim2.new())
+    local holder = glass(parent,UDim2.new(1,-4,0,42),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
@@ -444,10 +455,10 @@ local function toggle(parent,name,initial,callback)
     label.Parent = holder
 
     local enabled = initial
-    local button = makeButton(holder,"",UDim2.fromOffset(48,26),UDim2.new(1,-60,0.5,-13))
+    local button = makeButton(holder,"",UDim2.fromOffset(44,24),UDim2.new(1,-54,0.5,-12))
     corner(button,13)
     local knob = Instance.new("Frame",button)
-    knob.Size = UDim2.fromOffset(18,18)
+    knob.Size = UDim2.fromOffset(16,16)
     knob.Position = UDim2.fromOffset(4,4)
     knob.BackgroundColor3 = Color3.fromRGB(242,246,244)
     knob.BorderSizePixel = 0
@@ -455,11 +466,16 @@ local function toggle(parent,name,initial,callback)
     local function set(v,notify)
         enabled = v
         TweenService:Create(button,TweenInfo.new(0.18),{BackgroundColor3=v and GREEN or Color3.fromRGB(54,54,59)}):Play()
-        TweenService:Create(knob,TweenInfo.new(0.2,Enum.EasingStyle.Quart),{Position=UDim2.fromOffset(v and 26 or 4,4)}):Play()
+        TweenService:Create(knob,TweenInfo.new(0.2,Enum.EasingStyle.Quart),{Position=UDim2.fromOffset(v and 24 or 4,4)}):Play()
         if notify then callback(v) end
     end
     set(initial,false)
     button.Activated:Connect(function() set(not enabled,true) end)
+    local rowHit = Instance.new("TextButton",holder)
+    rowHit.Text = ""
+    rowHit.BackgroundTransparency = 1
+    rowHit.Size = UDim2.new(1,-60,1,0)
+    rowHit.Activated:Connect(function() set(not enabled,true) end)
     return set
 end
 
@@ -470,25 +486,6 @@ local original, collisionStates = nil, {}
 local attachment, lift, facing
 local flightWasActive = false
 local closed = false
-local smoothedVelocity = Vector3.zero
-local smoothedRotation
-local animConnection
-local groundParams = RaycastParams.new()
-groundParams.FilterType = Enum.RaycastFilterType.Exclude
-local function stopFlightEffects()
-    if animConnection then animConnection:Disconnect(); animConnection = nil end
-    smoothedVelocity = Vector3.zero
-    smoothedRotation = nil
-end
-local function suppressFlightAnimations(hum)
-    local animator = hum:FindFirstChildOfClass("Animator")
-    if not animator then return end
-    for _,t in ipairs(animator:GetPlayingAnimationTracks()) do t:Stop(0.15) end
-    animConnection = animator.AnimationPlayed:Connect(function(t)
-        if Flying then t:Stop(0) end
-    end)
-end
-
 local function destroy(obj)
     if obj then obj:Destroy() end
 end
@@ -499,7 +496,6 @@ local function restoreCollisions()
     table.clear(collisionStates)
 end
 local function detach()
-    stopFlightEffects()
     destroy(lift); destroy(facing); destroy(attachment)
     lift, facing, attachment = nil,nil,nil
     restoreCollisions()
@@ -588,7 +584,6 @@ local function updatePhysics(dt)
             facing.Parent = root
             hum.AutoRotate = false
             hum.PlatformStand = true
-            suppressFlightAnimations(hum)
         end
         local cam = workspace.CurrentCamera
         if cam then
@@ -596,24 +591,16 @@ local function updatePhysics(dt)
             local forward,side,vertical = flightAxes(hum,cf)
             local dir = cf.LookVector*forward + cf.RightVector*side + Vector3.yAxis*vertical
             if dir.Magnitude > 1 then dir=dir.Unit end
-            local desired = dir*FlySpeed
-            groundParams.FilterDescendantsInstances = {boundCharacter}
-            local clearance = hum.HipHeight+root.Size.Y/2+0.1
-            local hit = workspace:Raycast(root.Position,Vector3.new(0,-clearance-2,0),groundParams)
-            if hit then
-                local height = root.Position.Y-hit.Position.Y
-                if height < clearance then desired=Vector3.new(desired.X,math.max(desired.Y,(clearance-height)*12),desired.Z) end
+            lift.VectorVelocity = dir * FlySpeed
+            -- Remain upright; camera pitch changes travel direction only.
+            local flat = Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
+            if flat.Magnitude > 0.001 then
+                facing.CFrame = CFrame.lookAt(Vector3.zero,flat.Unit)
             end
-            local alpha = 1-(1-math.min(dt/0.5,1))^2
-            smoothedVelocity = smoothedVelocity:Lerp(desired,alpha)
-            lift.VectorVelocity = smoothedVelocity
-            local bank = math.rad(40)
-            local targetRotation = cf.Rotation*CFrame.Angles(-bank*forward,0,0)*CFrame.Angles(0,0,-bank*side)
-            smoothedRotation = (smoothedRotation or root.CFrame.Rotation):Lerp(targetRotation,alpha)
-            facing.CFrame = smoothedRotation
+        else
+            lift.VectorVelocity = Vector3.zero
         end
     elseif flightWasActive then
-        stopFlightEffects()
         destroy(lift); destroy(facing); lift,facing=nil,nil
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
@@ -654,24 +641,124 @@ end))
 local troll = Pages.Troll
 section(troll,"TESTING EFFECTS")
 local flingRemote = ReplicatedStorage:FindFirstChild("XLCentTouchFling")
-local flingSwitch
+local flingSwitch, flingStatus, flingConnection
+local flingRequest = 0
+local function setFlingStatus(message, enabled)
+    flingStatus.Text = message
+    flingStatus.TextColor3 = enabled and GREEN or Color3.fromRGB(180,180,185)
+end
+local function connectFling(remote)
+    if flingConnection then flingConnection:Disconnect() end
+    flingConnection = track(remote.OnClientEvent:Connect(function(request, enabled, message)
+        if request ~= flingRequest then return end
+        FlingEnabled = enabled == true
+        flingSwitch(FlingEnabled,false)
+        setFlingStatus(tostring(message),FlingEnabled)
+    end))
+end
 flingSwitch = toggle(troll,"Fling",false,function(enabled)
-    flingRemote = ReplicatedStorage:FindFirstChild("XLCentTouchFling")
-    if not flingRemote or not flingRemote:IsA("RemoteEvent") then
-        warn("[XL Cent] Fling requires the server companion in your own experience.")
-        if flingSwitch then flingSwitch(false,false) end
+    flingRequest = flingRequest + 1
+    local request = flingRequest
+    local remote = ReplicatedStorage:FindFirstChild("XLCentTouchFling")
+    if not remote or not remote:IsA("RemoteEvent") then
+        FlingEnabled = false
+        flingSwitch(false,false)
+        setFlingStatus("Install the server companion first.",false)
         return
     end
-    FlingEnabled = enabled
-    flingRemote:FireServer(enabled)
+    flingRemote = remote
+    connectFling(remote)
+    setFlingStatus("Waiting for server...",false)
+    remote:FireServer(enabled,request)
+    task.delay(3,function()
+        if closed or request ~= flingRequest then return end
+        if flingStatus.Text == "Waiting for server..." then
+            FlingEnabled = false
+            flingSwitch(false,false)
+            setFlingStatus("No reply. Update the server companion.",false)
+            flingRequest = flingRequest + 1
+            remote:FireServer(false,flingRequest)
+        end
+    end)
 end)
-section(troll,"Touch fling • tagged test targets")
+flingStatus = Instance.new("TextLabel")
+flingStatus.Size = UDim2.new(1,-4,0,40)
+flingStatus.BackgroundTransparency = 1
+flingStatus.Font = Enum.Font.Gotham
+flingStatus.TextSize = 12
+flingStatus.TextWrapped = true
+flingStatus.TextXAlignment = Enum.TextXAlignment.Left
+flingStatus.Parent = troll
+order(troll,flingStatus)
+setFlingStatus(flingRemote and "Ready: tagged test NPCs only." or "Install the server companion first.",false)
+
+-- Anti-fling: only suppress contact between our character and other characters.
+-- Client-side protection is best-effort, not a server-side security guarantee.
+local AntiFling = false
+local antiFolder
+local antiPairs = {}
+local function clearAnti()
+    if antiFolder then antiFolder:Destroy(); antiFolder = nil end
+    table.clear(antiPairs)
+end
+local function characterParts(model)
+    local parts = {}
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("BasePart") then table.insert(parts, part) end
+    end
+    return parts
+end
+local function updateAnti()
+    local char = Player.Character
+    if not AntiFling or not char or not char.Parent then clearAnti(); return end
+    if not antiFolder or antiFolder.Parent ~= char then
+        clearAnti()
+        antiFolder = Instance.new("Folder")
+        antiFolder.Name = "XLAntiFling"
+        antiFolder.Parent = char
+    end
+    local own = characterParts(char)
+    local valid = {}
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= Player and other.Character and other.Character.Parent then
+            for _, b in ipairs(characterParts(other.Character)) do
+                valid[b] = true
+                local map = antiPairs[b] or {}
+                antiPairs[b] = map
+                for _, a in ipairs(own) do
+                    if not map[a] or not map[a].Parent then
+                        local constraint = Instance.new("NoCollisionConstraint")
+                        constraint.Part0 = a
+                        constraint.Part1 = b
+                        constraint.Parent = antiFolder
+                        map[a] = constraint
+                    end
+                end
+                for a, constraint in pairs(map) do
+                    if not a:IsDescendantOf(char) then constraint:Destroy(); map[a] = nil end
+                end
+            end
+        end
+    end
+    for b, map in pairs(antiPairs) do
+        if not valid[b] then
+            for _, constraint in pairs(map) do constraint:Destroy() end
+            antiPairs[b] = nil
+        end
+    end
+end
 
 local tools = Pages.Tools
+section(tools,"PROTECTION")
+toggle(tools,"Anti-Fling",false,function(enabled)
+    AntiFling = enabled
+    updateAnti()
+end)
+
 section(tools,"PLAYER UTILITIES")
-local reset = makeButton(tools,"Reset Character",UDim2.new(1,-8,0,42),UDim2.new())
+local reset = makeButton(tools,"Reset Character",UDim2.new(1,-4,0,37),UDim2.new())
 order(tools,reset)
-local refresh = makeButton(tools,"Refresh Character",UDim2.new(1,-8,0,42),UDim2.new())
+local refresh = makeButton(tools,"Refresh Character",UDim2.new(1,-4,0,37),UDim2.new())
 order(tools,refresh)
 local function respawn(button, action)
     local remote = ReplicatedStorage:FindFirstChild("ECRespawnRequest")
@@ -686,10 +773,137 @@ end
 reset.Activated:Connect(function() respawn(reset,"reset") end)
 refresh.Activated:Connect(function() respawn(refresh,"refresh") end)
 
+
+-- Visual debug overlays for explicitly tagged targets in your own experience.
+-- Tag an NPC or test character model XL_VisualTarget or XL_FlingTarget in Studio.
+local CollectionService = game:GetService("CollectionService")
+local V = {
+    esp=false, names=true, distance=true, health=true, boxes=false,
+    espThrough=true, espHue=145, espRange=250,
+    chams=false, chamsThrough=true, chamsHue=145, chamsRange=250,
+    fillOpacity=0.35, outlineOpacity=1,
+}
+local visualFolder = Instance.new("Folder")
+visualFolder.Name = "XLVisuals"
+visualFolder.Parent = GUI
+local visualsByModel = {}
+local function clearVisuals()
+    for model, entry in pairs(visualsByModel) do
+        entry.folder:Destroy(); visualsByModel[model] = nil
+    end
+end
+local function makeVisual(model, root)
+    local folder = Instance.new("Folder", visualFolder)
+    folder.Name = "Target"
+    local billboard = Instance.new("BillboardGui", folder)
+    billboard.Name = "ESPLabel"
+    billboard.Adornee = root
+    billboard.Size = UDim2.fromOffset(180,54)
+    billboard.StudsOffsetWorldSpace = Vector3.new(0,3.5,0)
+    billboard.LightInfluence = 0
+    local label = Instance.new("TextLabel", billboard)
+    label.Size = UDim2.fromScale(1,1)
+    label.BackgroundTransparency = 1
+    label.TextStrokeTransparency = 0.3
+    label.Font = Enum.Font.GothamSemibold
+    label.TextSize = 13
+    label.TextWrapped = true
+    local box = Instance.new("SelectionBox", folder)
+    box.Adornee = model
+    box.LineThickness = 0.035
+    box.SurfaceTransparency = 1
+    local cham = Instance.new("Highlight", folder)
+    cham.Adornee = model
+    local entry = {folder=folder, billboard=billboard, label=label, box=box, cham=cham}
+    visualsByModel[model] = entry
+    return entry
+end
+local function updateVisuals()
+    if not V.esp and not V.chams then clearVisuals(); return end
+    local cam = workspace.CurrentCamera
+    if not cam then clearVisuals(); return end
+    local targets = {}
+    for _, tag in ipairs({"XL_VisualTarget", "XL_FlingTarget"}) do
+        for _, model in ipairs(CollectionService:GetTagged(tag)) do
+            if model:IsA("Model") and model ~= Player.Character and model:IsDescendantOf(workspace) then
+                targets[model] = true
+            end
+        end
+    end
+    local keep = {}
+    for model in pairs(targets) do
+        local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if root and root:IsA("BasePart") and (not hum or hum.Health > 0) then
+            local dist = (root.Position-cam.CFrame.Position).Magnitude
+            local showESP = V.esp and dist <= V.espRange
+            local showChams = V.chams and dist <= V.chamsRange
+            if showESP or showChams then
+                keep[model] = true
+                local entry = visualsByModel[model] or makeVisual(model,root)
+                entry.billboard.Adornee = root
+                entry.billboard.AlwaysOnTop = V.espThrough
+                local espColor = Color3.fromHSV(V.espHue/360,0.75,1)
+                local chamColor = Color3.fromHSV(V.chamsHue/360,0.75,1)
+                local lines = {}
+                if V.names then table.insert(lines,model.Name) end
+                if V.distance then table.insert(lines,string.format("%.0f studs",dist)) end
+                if V.health and hum then table.insert(lines,string.format("HP %.0f / %.0f",hum.Health,hum.MaxHealth)) end
+                entry.label.Text = table.concat(lines,"\n")
+                entry.label.TextColor3 = espColor
+                entry.billboard.Enabled = showESP and #lines > 0
+                entry.box.Visible = showESP and V.boxes
+                entry.box.Color3 = espColor
+                entry.cham.Enabled = showChams
+                entry.cham.FillColor = chamColor
+                entry.cham.OutlineColor = chamColor
+                entry.cham.FillTransparency = 1-V.fillOpacity
+                entry.cham.OutlineTransparency = 1-V.outlineOpacity
+                entry.cham.DepthMode = V.chamsThrough and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
+            end
+        end
+    end
+    for model, entry in pairs(visualsByModel) do
+        if not keep[model] then entry.folder:Destroy(); visualsByModel[model] = nil end
+    end
+end
+
+
+local visuals = Pages.Visuals
+section(visuals,"ESP")
+toggle(visuals,"ESP",false,function(v) V.esp=v; updateVisuals() end)
+toggle(visuals,"Names",true,function(v) V.names=v end)
+toggle(visuals,"Distance",true,function(v) V.distance=v end)
+toggle(visuals,"Health",true,function(v) V.health=v end)
+toggle(visuals,"Boxes",false,function(v) V.boxes=v end)
+toggle(visuals,"Labels through walls",true,function(v) V.espThrough=v end)
+slider(visuals,"ESP Color Hue",0,360,145,function(v) V.espHue=v end)
+slider(visuals,"ESP Range (studs)",25,1000,250,function(v) V.espRange=v end)
+section(visuals,"CHAMS")
+toggle(visuals,"Chams",false,function(v) V.chams=v; updateVisuals() end)
+toggle(visuals,"Chams through walls",true,function(v) V.chamsThrough=v end)
+slider(visuals,"Chams Color Hue",0,360,145,function(v) V.chamsHue=v end)
+slider(visuals,"Fill Opacity",0,1,0.35,function(v) V.fillOpacity=v end)
+slider(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
+slider(visuals,"Chams Range (studs)",25,1000,250,function(v) V.chamsRange=v end)
+section(visuals,"TAGGED TEST TARGETS")
+
+local antiElapsed, visualElapsed = 0,0
+track(RunService.Heartbeat:Connect(function(dt)
+    if closed then return end
+    antiElapsed = antiElapsed + dt
+    visualElapsed = visualElapsed + dt
+    if AntiFling and antiElapsed >= 0.35 then antiElapsed = 0; updateAnti() end
+    if (V.esp or V.chams) and visualElapsed >= 0.10 then visualElapsed = 0; updateVisuals() end
+end))
+
 track(Player.CharacterRemoving:Connect(function()
-    if FlingEnabled and flingRemote and flingRemote.Parent then flingRemote:FireServer(false) end
+    clearAnti()
+    if flingRemote and flingRemote:IsA("RemoteEvent") and flingRemote.Parent then flingRemote:FireServer(false) end
+    flingRequest = flingRequest + 1
     FlingEnabled = false
     flingSwitch(false,false)
+    setFlingStatus("Off after respawn.",false)
     detach()
 end))
 track(RunService.PreSimulation:Connect(function(dt)
@@ -702,10 +916,13 @@ cleanup = function()
     transitionId += 1
     if windowTween then windowTween:Cancel() end
     if scaleTween then scaleTween:Cancel() end
-    if FlingEnabled and flingRemote and flingRemote.Parent then flingRemote:FireServer(false) end
+    if flingRemote and flingRemote:IsA("RemoteEvent") and flingRemote.Parent then flingRemote:FireServer(false) end
     Flying,Noclip,InfiniteJump,FlingEnabled = false,false,false,false
     for _,connection in ipairs(connections) do connection:Disconnect() end
     table.clear(connections)
+    AntiFling = false
+    clearAnti()
+    clearVisuals()
     detach()
 end
 GUI.Destroying:Connect(cleanup)
@@ -716,4 +933,4 @@ local firstTab = Sidebar:FindFirstChildOfClass("TextButton")
 if firstTab then firstTab.BackgroundColor3 = Color3.fromRGB(28,105,66) end
 
 animateWindow(true)
-print("XL Cent loaded.")
+print("XL Cent V4 loaded.")
