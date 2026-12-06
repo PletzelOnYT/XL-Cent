@@ -1,6 +1,7 @@
--- XL Cent v1.16.2: Fling respawn state preservation
+-- XL Cent v1.16.3: Duplicate startup guard; preserve live session on respawn
+local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.16.2
+-- XL Cent v1.16.3
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.16.2"
+local VERSION = "v1.16.3"
 
 local Speed = 1
 local Jump = 1
@@ -63,16 +64,24 @@ local function updateMovement()
 end
 
 
+-- The live GUI owns the session. A repeated startup must not replace it,
+-- discard settings, or disconnect the existing runtime on a character respawn.
+local playerGui = Player:WaitForChild("PlayerGui")
+local previous = playerGui:FindFirstChild("XLCent")
+if previous and previous:IsA("ScreenGui")
+    and previous:GetAttribute("XLSessionVersion") == VERSION then
+    print("[XL Cent] Duplicate startup ignored; existing session retained.")
+    return
+end
+if previous then previous:Destroy() end
 local GUI = Instance.new("ScreenGui")
+startupGui = GUI
 GUI.Name = "XLCent"
 GUI.ResetOnSpawn = false
 GUI.DisplayOrder = 50
 GUI.Enabled = true
 GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-local playerGui = Player:WaitForChild("PlayerGui")
-local previous = playerGui:FindFirstChild("XLCent")
-if previous then previous:Destroy() end
+GUI:SetAttribute("XLSessionVersion", VERSION)
 GUI.Parent = playerGui
 
 local function corner(obj, radius)
@@ -2121,6 +2130,7 @@ track(RunService.RenderStepped:Connect(resize))
 cleanup = function()
     if closed then return end
     closed = true
+    print("[XL Cent] GUI destroyed; session closed.")
     transitionId += 1
     if windowTween then windowTween:Cancel() end
     if scaleTween then scaleTween:Cancel() end
@@ -2160,7 +2170,8 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.16.2] Startup failed: " .. startupError)
+    if startupGui then pcall(function() startupGui:Destroy() end) end
+    warn("[XL Cent v1.16.3] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
