@@ -8,7 +8,8 @@ A lightweight, standalone Roblox interface for movement testing and visual diagn
 
 1. Open up a game on Roblox.
 2. Open your executor (Delta, Xeno, etc)
-3. Paste this and enjoy: ```lua
+3. Paste this and enjoy:
+```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/PletzelOnYT/XL-Cent/refs/heads/main/XL.lua"))()
 ```
 
