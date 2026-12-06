@@ -1,7 +1,7 @@
--- XL Cent v1.16.3: Duplicate startup guard; preserve live session on respawn
+-- XL Cent v1.17.0: Direct Walk Speed and Jump Power inputs; legacy config migration
 local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.16.3
+-- XL Cent v1.17.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -12,10 +12,10 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.16.3"
+local VERSION = "v1.17.0"
 
-local Speed = 1
-local Jump = 1
+local Speed = 16
+local Jump = 50
 local FlySpeed = 50
 local Flying = false
 local Noclip = false
@@ -58,9 +58,9 @@ end
 local function updateMovement()
     local hum = getHumanoid()
     if not hum then return end
-    hum.WalkSpeed = 16 * Speed
+    hum.WalkSpeed = Speed
     hum.UseJumpPower = true
-    hum.JumpPower = 50 * Jump
+    hum.JumpPower = Jump
 end
 
 
@@ -929,8 +929,16 @@ do
 end
 
 section(movement,"SETTINGS")
-numberField(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; if boundHum then updateMovement() end end)
-numberField(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; if boundHum then updateMovement() end end)
+numberField(movement,"Walk Speed",8,80,16,function(v) Speed=v; if boundHum then updateMovement() end end)
+configControls[#configControls].legacyKey = movement.Name .. "/Speed Multiplier"
+configControls[#configControls].migrate = function(v)
+    if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*16,8,80) end
+end
+numberField(movement,"Jump Power",25,250,50,function(v) Jump=v; if boundHum then updateMovement() end end)
+configControls[#configControls].legacyKey = movement.Name .. "/Jump Multiplier"
+configControls[#configControls].migrate = function(v)
+    if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*50,25,250) end
+end
 numberField(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
@@ -2171,7 +2179,7 @@ end, function(err)
 end)
 if not ok then
     if startupGui then pcall(function() startupGui:Destroy() end) end
-    warn("[XL Cent v1.16.3] Startup failed: " .. startupError)
+    warn("[XL Cent v1.17.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
