@@ -1,6 +1,6 @@
--- XL Cent v1.8.0: Tools and avatar effects; optional authorized replication
+-- XL Cent v1.10.0: rollback of v1.8.0 and v1.9.0 feature additions
 local ok, startupError = xpcall(function()
--- XL Cent v1.8.0
+-- XL Cent v1.10.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,13 +11,12 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.8.0"
+local VERSION = "v1.10.0"
 
 local Speed = 1
 local Jump = 1
 local FlySpeed = 50
 local Flying = false
-local freecamActive = false
 local Noclip = false
 local InfiniteJump = false
 local FlingEnabled = false
@@ -592,14 +591,14 @@ local function slider(parent, name, minimum, maximum, initial, callback, formatt
     return setValue
 end
 
-local function toggle(parent,name,initial,callback,side)
+local function toggle(parent,name,initial,callback)
     local holder = glass(parent,UDim2.new(1,-4,0,42),UDim2.new())
     holder.BackgroundTransparency = 0.25
     order(parent,holder)
 
     local label = Instance.new("TextLabel")
-    label.Position = UDim2.fromOffset(12,2)
-    label.Size = UDim2.new(1,-80,0,22)
+    label.Position = UDim2.fromOffset(12,0)
+    label.Size = UDim2.new(1,-80,1,0)
     label.BackgroundTransparency = 1
     label.Text = name
     label.TextColor3 = Color3.new(1,1,1)
@@ -607,15 +606,6 @@ local function toggle(parent,name,initial,callback,side)
     label.TextSize = 13
     label.TextXAlignment = Enum.TextXAlignment.Left
     label.Parent = holder
-    local sideLabel = Instance.new("TextLabel",holder)
-    sideLabel.Position=UDim2.fromOffset(12,23)
-    sideLabel.Size=UDim2.new(1,-80,0,14)
-    sideLabel.BackgroundTransparency=1
-    sideLabel.TextColor3=Color3.fromRGB(165,180,172)
-    sideLabel.Font=Enum.Font.Gotham
-    sideLabel.TextSize=10
-    sideLabel.TextXAlignment=Enum.TextXAlignment.Left
-    sideLabel.Text=side or "Client"
 
     local enabled = initial
     local button = makeButton(holder,"",UDim2.fromOffset(44,24),UDim2.new(1,-54,0.5,-12))
@@ -644,7 +634,7 @@ local function toggle(parent,name,initial,callback,side)
     rowHit.BackgroundTransparency = 1
     rowHit.Size = UDim2.new(1,-60,1,0)
     rowHit.Activated:Connect(function() set(not enabled,true) end)
-    return set,sideLabel
+    return set
 end
 
 -- Runtime physics state. Constraints are created on the current character and
@@ -731,8 +721,7 @@ end
 local function updatePhysics(dt)
     local hum,root = bindCharacter()
     if not hum or not root or hum.Health <= 0 then return end
-    local flyActive=Flying and not freecamActive
-    if flyActive then
+    if Flying then
         -- Flight pose based on the supplied Bases Menu reference.
         -- Keep the existing mobile camera-relative joystick input.
         if not lift or lift.Parent ~= root or not flightGyro or flightGyro.Parent ~= root then
@@ -785,7 +774,7 @@ local function updatePhysics(dt)
             hum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
     end
-    flightWasActive = flyActive
+    flightWasActive = Flying
     if Noclip then
         for _,part in ipairs(boundCharacter:GetDescendants()) do
             if part:IsA("BasePart") then
@@ -1463,485 +1452,6 @@ slider(visuals,"Outline Opacity",0,1,1,function(v) V.outlineOpacity=v end)
 slider(visuals,"Chams Range (studs)",25,1000,1000,function(v) V.chamsRange=v end,function(v) return v>=999.5 and "Unlimited" or string.format("%.0f",v) end)
 
 
--- Shared avatar-effect engine. Server instances replicate normally; client instances are local.
-local function createEffectEngine(actor, parent)
-    local E = {active={}, elapsed=0, sample=0, phase=0, objects={}, originals={}, char=nil}
-    local function destroy(o) if o and o.Parent then o:Destroy() end end
-    local function rootOf(c) return c and c:FindFirstChild("HumanoidRootPart") end
-    local function makePart(folder, color, size, shape)
-        local p=Instance.new("Part")
-        p.Name="XLEffect"; p.Size=size; p.Color=color; p.Material=Enum.Material.Neon
-        p.Anchored=true; p.CanCollide=false; p.CanTouch=false; p.CanQuery=false; p.CastShadow=false
-        if shape then p.Shape=shape end
-        p.Parent=folder
-        return p
-    end
-    local function snapshot(c, folder)
-        local model=Instance.new("Model"); model.Name="XLAvatarEcho"; model.Parent=folder
-        local r=rootOf(c)
-        if not r then return model,{} end
-        local links={}
-        for _,p in ipairs(c:GetDescendants()) do
-            if p:IsA("BasePart") and p~=r and (E.originals[p] or p.Transparency)<0.95 and #links<35 then
-                local q
-                local ok=pcall(function() q=p:Clone() end)
-                if ok and q then
-                    for _,child in ipairs(q:GetDescendants()) do
-                        if child:IsA("JointInstance") or child:IsA("Constraint") or child:IsA("LuaSourceContainer") or child:IsA("Attachment") or child:IsA("ParticleEmitter") or child:IsA("Trail") or child:IsA("Beam") or child:IsA("Sound") then child:Destroy() end
-                    end
-                    q.Anchored=true; q.CanCollide=false; q.CanTouch=false; q.CanQuery=false; q.CastShadow=false
-                    q.Transparency=E.originals[p] or p.Transparency
-                    q.Parent=model
-                    links[#links+1]={part=q,source=p,offset=r.CFrame:ToObjectSpace(p.CFrame),size=q.Size,transparency=q.Transparency}
-                end
-            end
-        end
-        return model,links
-    end
-    local poseNames={Spin=true,Moonwalk=true,FakeDeath=true,UpsideDown=true,Ragdoll=true,Giant=true,Tiny=true,Floating=true,FakeLag=true}
-    local function unhide()
-        for part,value in pairs(E.originals) do
-            if part.Parent then part.Transparency=value end
-        end
-        table.clear(E.originals)
-    end
-    local function clearObjects()
-        unhide()
-        for _,o in pairs(E.objects) do destroy(o.folder) end
-        table.clear(E.objects)
-    end
-    local function folderFor(key)
-        local entry=E.objects[key]
-        if not entry then
-            local f=Instance.new("Folder"); f.Name="XL_"..key; f.Parent=parent
-            entry={folder=f,parts={}}; E.objects[key]=entry
-        end
-        return entry
-    end
-    local function drop(key)
-        local o=E.objects[key]; if o then destroy(o.folder); E.objects[key]=nil end
-        if key=="Pose" then unhide() end
-    end
-    function E:set(key,value)
-        E.active[key]=value==true or nil
-        if not value then drop(key) end
-        if poseNames[key] and not value then
-            local any=false; for k in pairs(poseNames) do if E.active[k] then any=true end end
-            if not any then drop("Pose") end
-        end
-    end
-    function E:clear()
-        table.clear(E.active); clearObjects(); E.char=nil; E.phase=0
-    end
-    function E:resetCharacter()
-        clearObjects(); E.char=nil
-    end
-    local function echo(entry,c)
-        if not entry.links then entry.model,entry.links=snapshot(c,entry.folder) end
-        return entry.links
-    end
-    local function paintEcho(links,rootCF,scale,alpha,liveRoot)
-        for _,link in ipairs(links) do
-            if link.part.Parent then
-                if liveRoot and link.source.Parent then link.offset=liveRoot.CFrame:ToObjectSpace(link.source.CFrame) end
-                local offset=link.offset
-                link.part.Size=link.size*scale
-                link.part.CFrame=rootCF*CFrame.new(offset.Position*scale)*offset.Rotation
-                link.part.Transparency=math.max(link.transparency,alpha or 0)
-            end
-        end
-    end
-    local function ensureParts(entry,count,color,size,shape)
-        while #entry.parts<count do entry.parts[#entry.parts+1]=makePart(entry.folder,color,size,shape) end
-        return entry.parts
-    end
-    function E:step(dt)
-        E.phase=E.phase+math.min(dt,0.1)
-        local c=actor.Character; local r=rootOf(c)
-        if c~=E.char then clearObjects(); E.char=c end
-        if not r then return end
-        local a=E.active; local t=E.phase; local cf=r.CFrame
-        local pose=false; for k in pairs(poseNames) do if a[k] then pose=true end end
-        if pose then
-            local p=folderFor("Pose"); local links=echo(p,c)
-            if #links>0 then
-                for _,link in ipairs(links) do
-                    local part=link.source
-                    if part.Parent then
-                        if E.originals[part]==nil then E.originals[part]=part.Transparency end
-                        part.Transparency=1
-                    end
-                end
-            end
-            local poseCF=cf
-            local sz=a.Giant and 2 or (a.Tiny and 0.45 or 1)
-            if a.FakeLag then
-                if not p.lagCF or t-(p.lagTime or 0)>=0.45 then p.lagCF=cf; p.lagTime=t end
-                poseCF=p.lagCF
-            end
-            if a.Floating then poseCF=poseCF+Vector3.new(0,2+0.4*math.sin(t*3),0) end
-            if a.Spin then poseCF=poseCF*CFrame.Angles(0,t*7,0) end
-            if a.Moonwalk then poseCF=poseCF*CFrame.Angles(0,math.pi,0) end
-            if a.UpsideDown then poseCF=poseCF*CFrame.Angles(0,0,math.pi) end
-            if a.FakeDeath then poseCF=poseCF*CFrame.new(0,-1.6,0)*CFrame.Angles(math.pi/2,0,0) end
-            if a.Ragdoll then poseCF=poseCF*CFrame.new(0,-1.3,0)*CFrame.Angles(math.pi/2,0,0.25*math.sin(t*3)) end
-            local liveRoot=r
-            if a.FakeLag or a.FakeDeath then liveRoot=nil end
-            paintEcho(links,poseCF,sz,0,liveRoot)
-            if a.Ragdoll then
-                for i,link in ipairs(links) do
-                    local n=link.source.Name:lower()
-                    if n:find("arm") or n:find("leg") or n:find("hand") or n:find("foot") then
-                        link.part.CFrame=link.part.CFrame*CFrame.Angles(math.sin(t*3+i)*0.45,0,math.cos(t*2+i)*0.35)
-                    end
-                end
-            end
-        else drop("Pose") end
-        if a.CloneArmy then
-            local entry=folderFor("CloneArmy")
-            if not entry.clones then
-                entry.clones={}
-                for i=1,4 do local _,links=snapshot(c,entry.folder); entry.clones[i]=links end
-            end
-            for i,links in ipairs(entry.clones) do
-                local angle=t*0.8+i*math.pi/2
-                paintEcho(links,cf*CFrame.new(math.cos(angle)*5,0,math.sin(angle)*5),1,0.1,r)
-            end
-        end
-        for _,key in ipairs({"Afterimage","GhostTrail"}) do
-            if a[key] then
-                local entry=folderFor(key); entry.samples=entry.samples or {}
-                if t-(entry.last or -1)>0.24 then
-                    entry.last=t
-                    local model,links=snapshot(c,entry.folder)
-                    paintEcho(links,cf,1,0.45,r)
-                    if key=="GhostTrail" then for _,l in ipairs(links) do l.part.Color=Color3.fromRGB(110,225,255); l.part.Material=Enum.Material.Neon end end
-                    entry.samples[#entry.samples+1]={model=model,links=links,time=t}
-                end
-                for i=#entry.samples,1,-1 do
-                    local sample=entry.samples[i]; local age=t-sample.time
-                    if age>1.15 or #entry.samples>5 then destroy(sample.model); table.remove(entry.samples,i)
-                    else for _,l in ipairs(sample.links) do l.part.Transparency=math.max(l.transparency,0.45+0.54*age/1.15) end end
-                end
-            end
-        end
-        if a.Tornado then
-            local entry=folderFor("Tornado")
-            for i,p in ipairs(ensureParts(entry,18,Color3.fromRGB(170,225,255),Vector3.new(0.35,0.35,2))) do
-                local y=(i-1)/17*9-3; local ang=t*5+i*0.85; local radius=1.5+(i-1)/17*4
-                local pos=r.Position+Vector3.new(math.cos(ang)*radius,y,math.sin(ang)*radius)
-                p.CFrame=CFrame.new(pos)*CFrame.Angles(0,-ang,0.3); p.Transparency=0.35
-            end
-        end
-        if a.Lightning then
-            local entry=folderFor("Lightning")
-            local last=r.Position+Vector3.new(0,4,0)
-            for i,p in ipairs(ensureParts(entry,8,Color3.fromRGB(100,200,255),Vector3.new(0.13,0.13,1))) do
-                local pos=r.Position+Vector3.new(math.sin(t*22+i*2)*2.3,4-i*0.95,math.cos(t*18+i*2)*2.3)
-                local d=pos-last; p.Size=Vector3.new(0.14,0.14,math.max(0.1,d.Magnitude))
-                p.CFrame=CFrame.lookAt((pos+last)/2,pos); last=pos
-            end
-        end
-        if a.Disco then
-            local entry=folderFor("Disco")
-            if not entry.highlight then
-                entry.highlight=Instance.new("Highlight"); entry.highlight.Adornee=c; entry.highlight.Parent=entry.folder
-                entry.highlight.DepthMode=Enum.HighlightDepthMode.Occluded; entry.highlight.FillTransparency=0.4
-            end
-            local color=Color3.fromHSV((t*0.5)%1,0.9,1); entry.highlight.FillColor=color; entry.highlight.OutlineColor=color
-        end
-    end
-    return E
-end
-
--- Additional local utilities and opt-in replicated avatar effects.
-local extraCleanup
-local function installExtras()
-    local Lighting=game:GetService("Lighting")
-    local Stats=game:GetService("Stats")
-    local ReplicatedStorage=game:GetService("ReplicatedStorage")
-    local extraFolder=Instance.new("Folder"); extraFolder.Name="XL_LocalEffects"; extraFolder.Parent=workspace
-    local engine=createEffectEngine(Player,extraFolder)
-    local state={}
-    local controlsByKey={}
-    local remote, serverEnabled=false,false
-    local serverFolder=ReplicatedStorage:FindFirstChild("XL_Cent_18")
-    if serverFolder then
-        local candidate=serverFolder:FindFirstChild("Control")
-        if candidate and candidate:IsA("RemoteEvent") and serverFolder:GetAttribute("Version")=="1.8.0" then remote=candidate end
-    end
-    local function send(action,key,value)
-        if remote then remote:FireServer(action,key,value) end
-    end
-    local shared={Spin=true,Moonwalk=true,FakeDeath=true,UpsideDown=true,Ragdoll=true,Giant=true,Tiny=true,CloneArmy=true,Tornado=true,Afterimage=true,Disco=true,Lightning=true,Floating=true,GhostTrail=true}
-    local serverOnly={BlackHole=true,ZeroGravity=true}
-    local sideLabels={}
-    local function refreshLabels()
-        for key,label in pairs(sideLabels) do
-            if serverOnly[key] then label.Text=serverEnabled and "Server" or "Server (off)"
-            elseif shared[key] then label.Text=serverEnabled and "Server/Client" or "Client"
-            else label.Text="Client" end
-        end
-    end
-    if remote then
-        track(remote.OnClientEvent:Connect(function(action,key,value)
-            if closed then return end
-            if action=="Ready" then
-                serverEnabled=key==true
-                refreshLabels()
-                if serverEnabled then
-                    for k in pairs(shared) do if state[k] then engine:set(k,false); send("Set",k,true) end end
-                else
-                    for k in pairs(shared) do if state[k] then engine:set(k,true) end end
-                    for k in pairs(serverOnly) do if controlsByKey[k] then state[k]=false; controlsByKey[k](false,false) end end
-                end
-            elseif action=="Rejected" and controlsByKey[key] then
-                state[key]=false; engine:set(key,false); controlsByKey[key](false,false)
-            end
-        end))
-        send("Hello")
-    end
-    local function addToggle(page,key,name,side,fn)
-        local set,label=toggle(page,name,false,function(value)
-            state[key]=value
-            if fn then fn(value) end
-        end,side)
-        controlsByKey[key]=set; sideLabels[key]=label
-        return set
-    end
-    local function effectToggle(key,name)
-        local side=serverOnly[key] and "Server (off)" or "Client"
-        addToggle(troll,key,name,side,function(on)
-            if serverOnly[key] then
-                if serverEnabled then send("Set",key,on)
-                elseif on then state[key]=false; task.defer(function() if not closed then controlsByKey[key](false,false) end end) end
-            elseif shared[key] and serverEnabled then send("Set",key,on)
-            else engine:set(key,on) end
-        end)
-    end
-    section(troll,"AVATAR EFFECTS")
-    for _,spec in ipairs({{"Spin","Spin"},{"Moonwalk","Moonwalk"},{"FakeLag","Fake Lag"},{"FakeDeath","Fake Death"},{"UpsideDown","Upside Down"},{"Ragdoll","Ragdoll (Visual)"},{"Giant","Giant Avatar"},{"Tiny","Tiny Avatar"},{"Floating","Floating Character"}}) do effectToggle(spec[1],spec[2]) end
-    section(troll,"EFFECTS")
-    for _,spec in ipairs({{"CloneArmy","Clone Army"},{"Tornado","Tornado Effect"},{"BlackHole","Black Hole"},{"ZeroGravity","Zero Gravity"},{"Afterimage","Afterimage Trail"},{"Disco","Disco Character"},{"Lightning","Lightning Aura"},{"GhostTrail","Ghost Trail"}}) do effectToggle(spec[1],spec[2]) end
-    local cameraState, cameraPos, yaw, pitch, dragInput, dragLast
-    local freecamSpeed=60
-    local function stopFreecam()
-        local s=cameraState; cameraState=nil; dragInput=nil
-        if s and s.cam then
-            s.cam.CameraType=s.kind; s.cam.CameraSubject=s.subject; s.cam.CFrame=s.cf
-        end
-    end
-    local function startFreecam()
-        local cam=workspace.CurrentCamera
-        if not cam then return end
-        if cameraState and cameraState.cam==cam then return end
-        stopFreecam()
-        cameraState={cam=cam,kind=cam.CameraType,subject=cam.CameraSubject,cf=cam.CFrame}
-        cameraPos=cam.CFrame.Position
-        pitch,yaw=cam.CFrame:ToOrientation()
-        cam.CameraType=Enum.CameraType.Scriptable
-    end
-    track(UIS.InputBegan:Connect(function(input,processed)
-        if not state.Freecam or processed or UIS:GetFocusedTextBox() then return end
-        if input.UserInputType==Enum.UserInputType.MouseButton2 or (input.UserInputType==Enum.UserInputType.Touch and workspace.CurrentCamera and input.Position.X>workspace.CurrentCamera.ViewportSize.X*0.45) then
-            dragInput=input; dragLast=input.Position
-        end
-    end))
-    track(UIS.InputChanged:Connect(function(input)
-        if not state.Freecam or not dragInput or not dragLast or not cameraState then return end
-        if input==dragInput or (dragInput.UserInputType==Enum.UserInputType.MouseButton2 and input.UserInputType==Enum.UserInputType.MouseMovement) then
-            local d=input.UserInputType==Enum.UserInputType.MouseMovement and input.Delta or input.Position-dragLast
-            dragLast=input.Position; yaw=yaw-d.X*0.004; pitch=math.clamp(pitch-d.Y*0.004,-1.53,1.53)
-        end
-    end))
-    track(UIS.InputEnded:Connect(function(input) if input==dragInput then dragInput=nil end end))
-    local savedLight, savedFog, savedAtmos, savedGraphics, savedFov, savedZoom
-    local function fullbright(on)
-        if on and not savedLight then
-            savedLight={Brightness=Lighting.Brightness,Ambient=Lighting.Ambient,OutdoorAmbient=Lighting.OutdoorAmbient,GlobalShadows=Lighting.GlobalShadows}
-            Lighting.Brightness=3; Lighting.Ambient=Color3.fromRGB(180,180,180); Lighting.OutdoorAmbient=Color3.fromRGB(180,180,180)
-        elseif not on and savedLight then
-            for k,v in pairs(savedLight) do if k~="GlobalShadows" then Lighting[k]=v end end
-            savedLight=nil
-        end
-    end
-    local function noFog(on)
-        if on and not savedFog then
-            savedFog={FogStart=Lighting.FogStart,FogEnd=Lighting.FogEnd}; savedAtmos={}
-            Lighting.FogStart=0; Lighting.FogEnd=100000
-            for _,v in ipairs(Lighting:GetChildren()) do if v:IsA("Atmosphere") then savedAtmos[v]=v.Density; v.Density=0 end end
-        elseif not on and savedFog then
-            Lighting.FogStart=savedFog.FogStart; Lighting.FogEnd=savedFog.FogEnd
-            for v,d in pairs(savedAtmos) do if v.Parent then v.Density=d end end
-            savedFog,savedAtmos=nil,nil
-        end
-    end
-    local graphicsConn
-    local function optimize(v)
-        if not savedGraphics then return end
-        if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Beam") or v:IsA("PostEffect") or v:IsA("Fire") or v:IsA("Smoke") or v:IsA("Sparkles") then
-            if savedGraphics[v]==nil then savedGraphics[v]=v.Enabled end; v.Enabled=false
-        end
-    end
-    local function fpsBoost(on)
-        if on and not savedGraphics then
-            savedGraphics={}; for _,v in ipairs(workspace:GetDescendants()) do optimize(v) end
-            for _,v in ipairs(Lighting:GetDescendants()) do optimize(v) end
-            graphicsConn=workspace.DescendantAdded:Connect(optimize)
-        elseif not on and savedGraphics then
-            if graphicsConn then graphicsConn:Disconnect(); graphicsConn=nil end
-            for v,enabled in pairs(savedGraphics) do if v.Parent then v.Enabled=enabled end end; savedGraphics=nil
-        end
-    end
-    local fov=90; local zoom=150
-    local function applyFov(on)
-        local cam=workspace.CurrentCamera
-        if on and cam then
-            if savedFov and savedFov.cam~=cam then savedFov.cam.FieldOfView=savedFov.value; savedFov=nil end
-            if not savedFov then savedFov={cam=cam,value=cam.FieldOfView} end; cam.FieldOfView=fov
-        elseif savedFov then savedFov.cam.FieldOfView=savedFov.value; savedFov=nil end
-    end
-    local function applyZoom(on)
-        if on then if not savedZoom then savedZoom=Player.CameraMaxZoomDistance end; Player.CameraMaxZoomDistance=zoom
-        elseif savedZoom then Player.CameraMaxZoomDistance=savedZoom; savedZoom=nil end
-    end
-    local hud=Instance.new("TextLabel"); hud.Name="XLToolsHUD"; hud.Size=UDim2.fromOffset(255,80); hud.Position=UDim2.fromOffset(8,8)
-    hud.BackgroundColor3=Color3.fromRGB(15,15,17); hud.BackgroundTransparency=0.25; hud.BorderSizePixel=0
-    hud.TextColor3=Color3.new(1,1,1); hud.Font=Enum.Font.GothamMedium; hud.TextSize=12; hud.TextXAlignment=Enum.TextXAlignment.Left; hud.TextYAlignment=Enum.TextYAlignment.Top
-    hud.Text=""; hud.Visible=false; hud.Parent=GUI; corner(hud,8)
-    local cross=Instance.new("Frame"); cross.Name="XLCrosshair"; cross.AnchorPoint=Vector2.new(0.5,0.5); cross.Position=UDim2.fromScale(0.5,0.5); cross.Size=UDim2.fromOffset(1,1); cross.BackgroundTransparency=1; cross.Parent=GUI; cross.Visible=false
-    local horizontal=Instance.new("Frame",cross); local vertical=Instance.new("Frame",cross)
-    local crossSize=18; local crossColor=Color3.new(1,1,1)
-    local function updateCross()
-        for _,v in ipairs({horizontal,vertical}) do v.AnchorPoint=Vector2.new(0.5,0.5); v.Position=UDim2.fromScale(0.5,0.5); v.BorderSizePixel=0; v.BackgroundColor3=crossColor end
-        horizontal.Size=UDim2.fromOffset(crossSize,2); vertical.Size=UDim2.fromOffset(2,crossSize)
-    end
-    updateCross()
-    section(tools,"CAMERA")
-    addToggle(tools,"Freecam","Freecam","Client",function(v) freecamActive=v; if v then startFreecam() else stopFreecam() end end)
-    slider(tools,"Freecam Speed",10,200,60,function(v) freecamSpeed=v end)
-    addToggle(tools,"FOV","FOV Changer","Client",applyFov)
-    slider(tools,"FOV",40,120,90,function(v) fov=v; if state.FOV then applyFov(true) end end)
-    addToggle(tools,"Zoom","Camera Zoom","Client",applyZoom)
-    slider(tools,"Max Zoom",20,500,150,function(v) zoom=v; if state.Zoom then applyZoom(true) end end)
-    addToggle(tools,"Crosshair","Custom Crosshair","Client",function(v) cross.Visible=v end)
-    slider(tools,"Crosshair Size",6,40,18,function(v) crossSize=v; updateCross() end)
-    colorSetting(tools,"Crosshair Color",crossColor,function(v) crossColor=v; updateCross() end)
-    section(tools,"WORLD")
-    addToggle(tools,"Fullbright","Fullbright","Client",fullbright)
-    addToggle(tools,"NoFog","No Fog","Client",noFog)
-    addToggle(tools,"FPSBoost","FPS Booster","Client",fpsBoost)
-    addToggle(tools,"XRay","X-Ray Debug","Client",function() end)
-    local debugFolder=Instance.new("Folder"); debugFolder.Name="XLDebugHighlights"; debugFolder.Parent=extraFolder
-    local debugHighlights={}
-    local function updateDebug()
-        local keep={}
-        if state.XRay then
-            for _,v in ipairs(CollectionService:GetTagged("XL_DebugTarget")) do
-                if v:IsDescendantOf(workspace) and (v:IsA("Model") or v:IsA("BasePart")) then
-                    keep[v]=true
-                    if not debugHighlights[v] then local h=Instance.new("Highlight"); h.Adornee=v; h.FillColor=Color3.fromRGB(50,180,255); h.FillTransparency=0.7; h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop; h.Parent=debugFolder; debugHighlights[v]=h end
-                end
-            end
-        end
-        for v,h in pairs(debugHighlights) do if not keep[v] then h:Destroy(); debugHighlights[v]=nil end end
-    end
-    section(tools,"HUD")
-    addToggle(tools,"Coordinates","Coordinates","Client",function() end)
-    addToggle(tools,"Performance","FPS & Ping HUD","Client",function() end)
-    addToggle(tools,"Inspector","Player Inspector","Client",function() end)
-    local inspectorIndex=0; local inspected
-    local function extraButton(page,name,side,fn)
-        local b=makeButton(page,"",UDim2.new(1,-4,0,42),UDim2.new()); order(page,b)
-        local title=Instance.new("TextLabel",b); title.Size=UDim2.new(1,-16,0,22); title.Position=UDim2.fromOffset(8,2); title.BackgroundTransparency=1; title.Font=Enum.Font.GothamMedium; title.TextSize=13; title.TextColor3=Color3.new(1,1,1); title.Text=name; title.TextTruncate=Enum.TextTruncate.AtEnd
-        local hint=Instance.new("TextLabel",b); hint.Size=UDim2.new(1,-16,0,14); hint.Position=UDim2.fromOffset(8,24); hint.BackgroundTransparency=1; hint.Font=Enum.Font.Gotham; hint.TextSize=10; hint.TextColor3=Color3.fromRGB(165,180,172); hint.Text=side
-        b.Activated:Connect(fn); return b,title,hint
-    end
-    extraButton(tools,"Next Player","Client",function()
-        local list={}; for _,p in ipairs(Players:GetPlayers()) do if p~=Player then list[#list+1]=p end end
-        if #list>0 then inspectorIndex=inspectorIndex%#list+1; inspected=list[inspectorIndex] else inspected=nil end
-    end)
-    section(tools,"WAYPOINTS")
-    local slot=1; local waypoints={}
-    slider(tools,"Waypoint Slot",1,5,1,function(v) slot=math.floor(v+0.5) end,function(v) return tostring(math.floor(v+0.5)) end)
-    local saveButton,saveTitle,saveLabel=extraButton(tools,"Save Position","Client",function()
-        local root=getRoot(Player.Character); if root then waypoints[slot]=root.CFrame end
-        if serverEnabled then send("Save",slot) end
-    end)
-    local returnButton,returnTitle,returnLabel=extraButton(tools,"Return to Position","Client",function()
-        if serverEnabled then send("Return",slot) else local root=getRoot(Player.Character); if root and waypoints[slot] then root.CFrame=waypoints[slot] end end
-    end)
-    sideLabels.SavePosition=saveLabel; sideLabels.ReturnPosition=returnLabel; shared.SavePosition=true; shared.ReturnPosition=true
-    -- Save/return are actions, not effect toggles; the server never receives arbitrary coordinates.
-    addToggle(troll,"Earthquake","Earthquake Camera","Client",function() end)
-    local elapsed, heartbeat, frames, fps=0,0,0,0
-    local shakeOffset=CFrame.identity; local shakeCam
-    local function unshake()
-        if shakeCam and shakeCam==workspace.CurrentCamera and not state.Freecam then shakeCam.CFrame=shakeCam.CFrame*shakeOffset:Inverse() end
-        shakeCam=nil; shakeOffset=CFrame.identity
-    end
-    track(RunService.Heartbeat:Connect(function(dt)
-        if closed then return end
-        elapsed=elapsed+dt; heartbeat=heartbeat+dt
-        if elapsed>=0.35 then
-            fps=frames/math.max(elapsed,0.001); frames=0; elapsed=0; updateDebug()
-            local lines={}
-            local root=getRoot(Player.Character)
-            if state.Coordinates and root then local p=root.Position; lines[#lines+1]=string.format("XYZ: %.1f, %.1f, %.1f",p.X,p.Y,p.Z) end
-            if state.Performance then
-                local ping="--"; local ok,val=pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end); if ok and type(val)=="number" then ping=string.format("%.0f ms",val) end
-                local mem="--"; local ok2,val2=pcall(function() return Stats:GetTotalMemoryUsageMb() end); if ok2 then mem=string.format("%.0f MB",val2) end
-                lines[#lines+1]=string.format("FPS: %.0f | Ping: %s | %s",fps,ping,mem)
-            end
-            if state.Inspector then
-                if not inspected or inspected.Parent~=Players then inspected=nil; for _,p in ipairs(Players:GetPlayers()) do if p~=Player then inspected=p; break end end end
-                if inspected and inspected.Parent==Players then
-                    local h=inspected.Character and inspected.Character:FindFirstChildOfClass("Humanoid")
-                    lines[#lines+1]=inspected.Name.." | "..(h and string.format("HP %.0f/%.0f",h.Health,h.MaxHealth) or "No character")
-                else lines[#lines+1]="No player selected" end
-            end
-            hud.Text=table.concat(lines,"\n"); hud.Visible=#lines>0
-            if state.FOV then applyFov(true) end
-        end
-        if remote and heartbeat>=4 then heartbeat=0; send("Ping") end
-        if next(engine.active) or next(engine.objects) then
-            local ok,err=pcall(engine.step,engine,dt)
-            if not ok then warn("[XL Effects] "..tostring(err)); engine:clear(); for k in pairs(shared) do if controlsByKey[k] and not serverEnabled then state[k]=false; controlsByKey[k](false,false) end end; if controlsByKey.FakeLag then state.FakeLag=false; controlsByKey.FakeLag(false,false) end end
-        end
-    end))
-    local renderKey="XL_Cent_Extras_"..tostring(Player.UserId)
-    RunService:BindToRenderStep(renderKey,Enum.RenderPriority.Camera.Value+1,function(dt)
-        if closed then return end
-        frames=frames+1
-        local cam=workspace.CurrentCamera; if not cam then return end
-        if state.Freecam then
-            startFreecam()
-            if cameraState then
-                local cf=CFrame.fromOrientation(pitch,yaw,0)
-                local hum=getHumanoid()
-                local forward,side,up=0,0,0
-                if hum then forward,side,up=flightAxes(hum,cf); hum:Move(Vector3.zero,false) end
-                local dir=cf.LookVector*forward+cf.RightVector*side+Vector3.yAxis*up
-                if dir.Magnitude>0.01 then cameraPos=cameraPos+dir.Unit*freecamSpeed*math.min(dt,0.1) end
-                cam.CFrame=CFrame.new(cameraPos)*cf
-            end
-        elseif cameraState then stopFreecam() end
-        if state.Earthquake then
-            local t=os.clock(); shakeOffset=CFrame.new(math.sin(t*27)*0.17,math.cos(t*31)*0.15,0)*CFrame.Angles(0,0,math.sin(t*24)*0.02)
-            cam.CFrame=cam.CFrame*shakeOffset; shakeCam=cam
-        else shakeOffset=CFrame.identity; shakeCam=nil end
-    end)
-    track(Player.CharacterRemoving:Connect(function() engine:resetCharacter(); stopFreecam() end))
-    refreshLabels()
-    return function()
-        RunService:UnbindFromRenderStep(renderKey); freecamActive=false; unshake(); stopFreecam(); engine:clear()
-        if remote then send("Clear") end
-        fullbright(false); noFog(false); fpsBoost(false); applyFov(false); applyZoom(false)
-        extraFolder:Destroy(); hud:Destroy(); cross:Destroy()
-    end
-end
-extraCleanup=installExtras()
-
 -- Named local configuration profiles. No network calls or executable config data.
 do
     local page = Pages.Config
@@ -2090,7 +1600,6 @@ cleanup = function()
     if scaleTween then scaleTween:Cancel() end
     if modalTween then modalTween:Cancel() end
     if closeColorPicker then closeColorPicker() end
-    if extraCleanup then local success,err=pcall(extraCleanup); if not success then warn("[XL Cent] Extra cleanup: "..tostring(err)) end end
     Flying,Noclip,InfiniteJump,FlingEnabled = false,false,false,false
     clearContact()
     for _,connection in ipairs(connections) do connection:Disconnect() end
@@ -2125,7 +1634,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.8.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.10.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
