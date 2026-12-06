@@ -1,6 +1,6 @@
--- XL Cent v1.4 startup compatibility update
+-- XL Cent v1.5.0: player teleport and flight pose update
 local ok, startupError = xpcall(function()
--- XL Cent v1.4
+-- XL Cent v1.5.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -11,7 +11,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.4"
+local VERSION = "v1.5.0"
 
 local Speed = 1
 local Jump = 1
@@ -575,7 +575,8 @@ end
 -- removed when the corresponding feature is disabled or the character changes.
 local boundCharacter, boundHum, boundRoot
 local original, collisionStates = nil, {}
-local lift
+local lift, flightGyro
+local flightVelocity = Vector3.zero
 local flightWasActive = false
 local closed = false
 local function destroy(obj)
@@ -589,7 +590,9 @@ local function restoreCollisions()
 end
 local function detach()
     destroy(lift)
-    lift = nil
+    destroy(flightGyro)
+    lift, flightGyro = nil, nil
+    flightVelocity = Vector3.zero
     restoreCollisions()
     if boundHum and boundHum.Parent and original then
         boundHum.AutoRotate = original.AutoRotate
@@ -646,39 +649,64 @@ local function flightAxes(hum,cf)
             if f ~= 0 or r ~= 0 then forward,side = f,r end
         end
     end
-    local vertical = (UIS:IsKeyDown(Enum.KeyCode.Space) and 1 or 0) - (UIS:IsKeyDown(Enum.KeyCode.LeftShift) and 1 or 0)
+    local vertical = ((UIS:IsKeyDown(Enum.KeyCode.Space) or UIS:IsKeyDown(Enum.KeyCode.E)) and 1 or 0) - ((UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.Q)) and 1 or 0)
     return forward,side,vertical
 end
 local function updatePhysics(dt)
     local hum,root = bindCharacter()
     if not hum or not root or hum.Health <= 0 then return end
     if Flying then
-        -- BodyVelocity flight, following Flor1x's supplied Super-Hub reference.
-        -- No orientation constraints, custom animations, sounds or on-screen buttons.
-        if not lift then
+        -- Flight pose based on the supplied Bases Menu reference.
+        -- Keep the existing mobile camera-relative joystick input.
+        if not lift or lift.Parent ~= root or not flightGyro or flightGyro.Parent ~= root then
+            destroy(lift)
+            destroy(flightGyro)
+            flightVelocity = Vector3.zero
             lift = Instance.new("BodyVelocity")
             lift.Name = "XLFlightVelocity"
-            lift.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            lift.MaxForce = Vector3.new(1e9,1e9,1e9)
             lift.Velocity = Vector3.zero
             lift.Parent = root
+            flightGyro = Instance.new("BodyGyro")
+            flightGyro.Name = "XLFlightGyro"
+            flightGyro.MaxTorque = Vector3.new(1e9,1e9,1e9)
+            flightGyro.P = 20000
+            flightGyro.D = 500
+            flightGyro.CFrame = root.CFrame
+            flightGyro.Parent = root
+            hum.PlatformStand = true
+            hum.AutoRotate = false
         end
         local cam = workspace.CurrentCamera
+        local target = Vector3.zero
         if cam then
             local cf = cam.CFrame
-            -- PlayerModule supplies camera-local input; MoveDirection is world-space.
-            local forward,side = flightAxes(hum,cf)
-            local dir = cf.LookVector * forward + cf.RightVector * side
-            if dir.Magnitude > 1 then dir = dir.Unit end
-            lift.Velocity = dir * FlySpeed
-        else
-            lift.Velocity = Vector3.zero
+            local forward,side,vertical = flightAxes(hum,cf)
+            local dir = cf.LookVector * forward + cf.RightVector * side + Vector3.yAxis * vertical
+            if dir.Magnitude > 0.01 then target = dir.Unit * FlySpeed end
+            -- Match the camera-facing pitch, including when hovering or strafing.
+            -- Use camera orientation at near-vertical angles to avoid a singular lookAt.
+            local pos = root.Position
+            if math.abs(cf.LookVector.Y) > 0.999 then
+                flightGyro.CFrame = CFrame.new(pos) * cf.Rotation
+            else
+                flightGyro.CFrame = CFrame.new(pos, pos + cf.LookVector)
+            end
         end
+        flightVelocity = flightVelocity:Lerp(target, math.clamp(dt * 10,0,1))
+        lift.Velocity = flightVelocity
     elseif flightWasActive then
         destroy(lift)
-        lift = nil
+        destroy(flightGyro)
+        lift, flightGyro = nil, nil
+        flightVelocity = Vector3.zero
         root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
         hum.AutoRotate = original.AutoRotate
         hum.PlatformStand = original.PlatformStand
+        if not original.PlatformStand then
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
     end
     flightWasActive = Flying
     if Noclip then
@@ -698,6 +726,107 @@ section(movement,"MOVEMENT SETTINGS")
 toggle(movement,"Fly",false,function(enabled) Flying = enabled end)
 toggle(movement,"Noclip",false,function(enabled) Noclip = enabled end)
 toggle(movement,"Infinite Jump",false,function(enabled) InfiniteJump = enabled end)
+-- Compact player teleport controls. Store the player, not their old character.
+do
+    local selectedPlayer
+    local expanded = false
+    local dropdown = makeButton(movement, "Select Player  ▾", UDim2.new(1,-4,0,37), UDim2.new())
+    dropdown.TextTruncate = Enum.TextTruncate.AtEnd
+    order(movement, dropdown)
+
+    local list = Instance.new("ScrollingFrame")
+    list.Name = "TeleportPlayerList"
+    list.Size = UDim2.new(1,-4,0,108)
+    list.BackgroundColor3 = Color3.fromRGB(21,22,24)
+    list.BorderSizePixel = 0
+    list.ScrollBarThickness = 3
+    list.ScrollBarImageColor3 = GREEN
+    list.ScrollingDirection = Enum.ScrollingDirection.Y
+    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    list.CanvasSize = UDim2.new()
+    list.ClipsDescendants = true
+    list.Visible = false
+    list.Parent = movement
+    corner(list,9)
+    order(movement,list)
+    local padding = Instance.new("UIPadding",list)
+    padding.PaddingLeft = UDim.new(0,4)
+    padding.PaddingRight = UDim.new(0,7)
+    padding.PaddingTop = UDim.new(0,4)
+    padding.PaddingBottom = UDim.new(0,4)
+    local layout = Instance.new("UIListLayout",list)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0,4)
+
+    local teleport = makeButton(movement,"Teleport",UDim2.new(1,-4,0,37),UDim2.new())
+    order(movement,teleport)
+
+    local function updateButtons()
+        dropdown.Text = (selectedPlayer and selectedPlayer.Name or "Select Player") .. (expanded and "  ▴" or "  ▾")
+        teleport.BackgroundColor3 = selectedPlayer and Color3.fromRGB(28,105,66) or Color3.fromRGB(35,35,38)
+    end
+
+    local function setExpanded(value)
+        expanded = value
+        list.Visible = value
+        updateButtons()
+    end
+
+    local function rebuild(excluded)
+        if closed then return end
+        if selectedPlayer and (selectedPlayer == excluded or selectedPlayer.Parent ~= Players) then
+            selectedPlayer = nil
+        end
+        for _,child in ipairs(list:GetChildren()) do
+            if child:IsA("TextButton") then child:Destroy() end
+        end
+        local available = {}
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other ~= Player and other ~= excluded then
+                table.insert(available,other)
+            end
+        end
+        table.sort(available,function(a,b) return a.Name:lower() < b.Name:lower() end)
+        for index,other in ipairs(available) do
+            local row = makeButton(list,other.Name,UDim2.new(1,0,0,30),UDim2.new())
+            row.LayoutOrder = index
+            row.TextTruncate = Enum.TextTruncate.AtEnd
+            if other == selectedPlayer then row.BackgroundColor3 = Color3.fromRGB(28,105,66) end
+            row.Activated:Connect(function()
+                if closed or other.Parent ~= Players then return end
+                selectedPlayer = other
+                setExpanded(false)
+            end)
+        end
+        list.Size = UDim2.new(1,-4,0,math.min(108,math.max(38,#available*34+4)))
+        updateButtons()
+    end
+
+    dropdown.Activated:Connect(function()
+        if closed then return end
+        if not expanded then rebuild(); list.CanvasPosition = Vector2.zero end
+        setExpanded(not expanded)
+    end)
+    teleport.Activated:Connect(function()
+        if closed or not selectedPlayer or selectedPlayer.Parent ~= Players then return end
+        local own = Player.Character
+        local target = selectedPlayer.Character
+        local root = own and own:FindFirstChild("HumanoidRootPart")
+        local destination = target and target:FindFirstChild("HumanoidRootPart")
+        local hum = own and own:FindFirstChildOfClass("Humanoid")
+        local targetHum = target and target:FindFirstChildOfClass("Humanoid")
+        if not root or not destination or not hum or hum.Health <= 0 or not targetHum or targetHum.Health <= 0 then return end
+        root.CFrame = destination.CFrame + Vector3.new(0,3,0)
+        setExpanded(false)
+    end)
+    track(Players.PlayerAdded:Connect(function() rebuild() end))
+    track(Players.PlayerRemoving:Connect(function(other) rebuild(other) end))
+    track(movement:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not movement.Visible then setExpanded(false) end
+    end))
+    rebuild()
+end
+
 section(movement,"SETTINGS")
 slider(movement,"Speed Multiplier",0.5,5,1,function(v) Speed=v; updateMovement() end)
 slider(movement,"Jump Multiplier",0.5,5,1,function(v) Jump=v; updateMovement() end)
@@ -1075,7 +1204,7 @@ end, function(err)
     return tostring(err)
 end)
 if not ok then
-    warn("[XL Cent v1.4] Startup failed: " .. startupError)
+    warn("[XL Cent v1.5.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
