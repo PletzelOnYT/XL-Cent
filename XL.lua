@@ -1,7 +1,7 @@
--- XL Cent v1.20.0: Standalone local movement preferences
+-- XL Cent v1.21.0: Standalone local movement preferences
 local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.20.0
+-- XL Cent v1.21.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -12,7 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.20.0"
+local VERSION = "v1.21.0"
 
 local Speed = 16
 local Jump = 50
@@ -963,7 +963,7 @@ end
 
 
 -- A single session waypoint. Saving does not modify the character or config.
--- Returning is supported in Studio or an experience explicitly opting in.
+-- Returning uses a local character move; the experience may reject it.
 do
     section(movement,"WAYPOINT")
     local waypoint
@@ -1001,9 +1001,6 @@ do
         if closed then return end
         local normal = "Teleport to Waypoint"
         if not waypoint then feedback(returnButton,"Set a waypoint first",normal); return end
-        if not studioMovementTest and workspace:GetAttribute("XLWaypointAllowed") ~= true then
-            feedback(returnButton,"Studio / authorized maps only",normal); return
-        end
         local char,hum,root = liveCharacter()
         if not char then feedback(returnButton,"Character not ready",normal); return end
         if movementRestricted(hum) or hum.SeatPart or root.Anchored or FlingEnabled then
@@ -1019,12 +1016,12 @@ do
 end
 
 section(movement,"SETTINGS")
--- Uncapped finite non-negative movement values for Studio test sessions.
--- Preserve the existing live-game bounds and movement restriction handling.
+-- Accept finite non-negative movement inputs without an XL Cent upper cap.
+-- Roblox and the experience still determine actual movement and physics limits.
 do
-    local walkMin,walkMax = studioMovementTest and 0 or 8, studioMovementTest and math.huge or 80
-    local jumpMin,jumpMax = studioMovementTest and 0 or 25, studioMovementTest and math.huge or 250
-    local flyMin,flyMax = studioMovementTest and 0 or 10, studioMovementTest and math.huge or 300
+    local walkMin,walkMax = 0, math.huge
+    local jumpMin,jumpMax = 0, math.huge
+    local flyMin,flyMax = 0, math.huge
     numberField(movement,"Walk Speed",walkMin,walkMax,16,function(v) Speed=v; updateMovement("WalkSpeed",v) end)
     configControls[#configControls].legacyKey = movement.Name .. "/Speed Multiplier"
     configControls[#configControls].migrate = function(v)
@@ -2283,7 +2280,7 @@ end, function(err)
 end)
 if not ok then
     if startupGui then pcall(function() startupGui:Destroy() end) end
-    warn("[XL Cent v1.20.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.21.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
