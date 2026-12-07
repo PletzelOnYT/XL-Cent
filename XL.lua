@@ -1,7 +1,7 @@
--- XL Cent v1.18.1: Standalone local movement preferences
+-- XL Cent v1.20.0: Standalone local movement preferences
 local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.18.1
+-- XL Cent v1.20.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -12,7 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.18.1"
+local VERSION = "v1.20.0"
 
 local Speed = 16
 local Jump = 50
@@ -616,7 +616,7 @@ local function numberField(parent,name,minimum,maximum,initial,callback,formatte
     box.BorderSizePixel = 0
     box.TextColor3 = Color3.new(1,1,1)
     box.PlaceholderColor3 = Color3.fromRGB(170,170,175)
-    box.PlaceholderText = tostring(minimum).." - "..tostring(maximum)
+    box.PlaceholderText = maximum == math.huge and "Any non-negative number" or (tostring(minimum).." - "..tostring(maximum))
     box.Font = Enum.Font.GothamMedium
     box.TextSize = 14
     box.ClearTextOnFocus = false
@@ -961,18 +961,88 @@ do
     rebuild()
 end
 
+
+-- A single session waypoint. Saving does not modify the character or config.
+-- Returning is supported in Studio or an experience explicitly opting in.
+do
+    section(movement,"WAYPOINT")
+    local waypoint
+    local setButton = makeButton(movement,"Set Waypoint",UDim2.new(1,-4,0,42),UDim2.new())
+    order(movement,setButton)
+    local returnButton = makeButton(movement,"Teleport to Waypoint",UDim2.new(1,-4,0,42),UDim2.new())
+    order(movement,returnButton)
+    local revisions = {}
+    local function feedback(button,message,normal)
+        local revision = (revisions[button] or 0) + 1
+        revisions[button] = revision
+        button.Text = message
+        task.delay(1.8,function()
+            if not closed and button.Parent and revisions[button] == revision then
+                button.Text = normal
+            end
+        end)
+    end
+    local function liveCharacter()
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not char or not char.Parent or not hum or hum.Health <= 0
+            or not root or not root:IsA("BasePart") then return end
+        return char,hum,root
+    end
+    track(setButton.Activated:Connect(function()
+        if closed then return end
+        local char = liveCharacter()
+        if not char then feedback(setButton,"Character not ready","Set Waypoint"); return end
+        waypoint = char:GetPivot()
+        feedback(setButton,"Waypoint Saved!","Set Waypoint")
+    end))
+    track(returnButton.Activated:Connect(function()
+        if closed then return end
+        local normal = "Teleport to Waypoint"
+        if not waypoint then feedback(returnButton,"Set a waypoint first",normal); return end
+        if not studioMovementTest and workspace:GetAttribute("XLWaypointAllowed") ~= true then
+            feedback(returnButton,"Studio / authorized maps only",normal); return
+        end
+        local char,hum,root = liveCharacter()
+        if not char then feedback(returnButton,"Character not ready",normal); return end
+        if movementRestricted(hum) or hum.SeatPart or root.Anchored or FlingEnabled then
+            feedback(returnButton,"Movement unavailable",normal); return
+        end
+        local ok = pcall(function()
+            char:PivotTo(waypoint)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+        feedback(returnButton,ok and "Returned to Waypoint" or "Teleport failed",normal)
+    end))
+end
+
 section(movement,"SETTINGS")
-numberField(movement,"Walk Speed",8,80,16,function(v) Speed=v; updateMovement("WalkSpeed",v) end)
-configControls[#configControls].legacyKey = movement.Name .. "/Speed Multiplier"
-configControls[#configControls].migrate = function(v)
-    if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*16,8,80) end
+-- Uncapped finite non-negative movement values for Studio test sessions.
+-- Preserve the existing live-game bounds and movement restriction handling.
+do
+    local walkMin,walkMax = studioMovementTest and 0 or 8, studioMovementTest and math.huge or 80
+    local jumpMin,jumpMax = studioMovementTest and 0 or 25, studioMovementTest and math.huge or 250
+    local flyMin,flyMax = studioMovementTest and 0 or 10, studioMovementTest and math.huge or 300
+    numberField(movement,"Walk Speed",walkMin,walkMax,16,function(v) Speed=v; updateMovement("WalkSpeed",v) end)
+    configControls[#configControls].legacyKey = movement.Name .. "/Speed Multiplier"
+    configControls[#configControls].migrate = function(v)
+        if type(v)=="number" and v==v and math.abs(v)~=math.huge then
+            local converted=v*16
+            if math.abs(converted)~=math.huge then return math.clamp(converted,walkMin,walkMax) end
+        end
+    end
+    numberField(movement,"Jump Power",jumpMin,jumpMax,50,function(v) Jump=v; updateMovement("JumpPower",v) end)
+    configControls[#configControls].legacyKey = movement.Name .. "/Jump Multiplier"
+    configControls[#configControls].migrate = function(v)
+        if type(v)=="number" and v==v and math.abs(v)~=math.huge then
+            local converted=v*50
+            if math.abs(converted)~=math.huge then return math.clamp(converted,jumpMin,jumpMax) end
+        end
+    end
+    numberField(movement,"Fly Speed",flyMin,flyMax,50,function(v) FlySpeed=v end)
 end
-numberField(movement,"Jump Power",25,250,50,function(v) Jump=v; updateMovement("JumpPower",v) end)
-configControls[#configControls].legacyKey = movement.Name .. "/Jump Multiplier"
-configControls[#configControls].migrate = function(v)
-    if type(v)=="number" and v==v and math.abs(v)~=math.huge then return math.clamp(v*50,25,250) end
-end
-numberField(movement,"Fly Speed",10,300,50,function(v) FlySpeed=v end)
 
 track(UIS.JumpRequest:Connect(function()
     if InfiniteJump and not Flying then
@@ -2213,7 +2283,7 @@ end, function(err)
 end)
 if not ok then
     if startupGui then pcall(function() startupGui:Destroy() end) end
-    warn("[XL Cent v1.18.1] Startup failed: " .. startupError)
+    warn("[XL Cent v1.20.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
