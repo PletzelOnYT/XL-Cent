@@ -1,7 +1,7 @@
--- XL Cent v1.21.0: Standalone local movement preferences
+-- XL Cent v1.22.0: Standalone local movement preferences
 local startupGui
 local ok, startupError = xpcall(function()
--- XL Cent v1.21.0
+-- XL Cent v1.22.0
 -- Movement testing interface for your own Roblox experience.
 -- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
 -- Standalone local movement, visual diagnostics and touch-fling testing.
@@ -12,7 +12,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Player = Players.LocalPlayer
-local VERSION = "v1.21.0"
+local VERSION = "v1.22.0"
 
 local Speed = 16
 local Jump = 50
@@ -962,15 +962,55 @@ do
 end
 
 
--- A single session waypoint. Saving does not modify the character or config.
--- Returning uses a local character move; the experience may reject it.
+-- Named session waypoints store positions, never old character rotations.
 do
-    section(movement,"WAYPOINT")
-    local waypoint
+    section(movement,"WAYPOINTS")
+    local waypoints, selected, serial = {}, nil, 0
+    local expanded = false
+    local nameBox = Instance.new("TextBox")
+    nameBox.Size = UDim2.new(1,-4,0,42)
+    nameBox.BackgroundColor3 = Color3.fromRGB(35,35,38)
+    nameBox.BackgroundTransparency = 0.15
+    nameBox.BorderSizePixel = 0
+    nameBox.TextColor3 = Color3.new(1,1,1)
+    nameBox.PlaceholderColor3 = Color3.fromRGB(160,160,165)
+    nameBox.Font = Enum.Font.GothamMedium
+    nameBox.TextSize = 13
+    nameBox.ClearTextOnFocus = false
+    nameBox.MultiLine = false
+    nameBox.PlaceholderText = "Waypoint Name (optional)"
+    nameBox.Text = ""
+    nameBox.Parent = movement
+    corner(nameBox,9); stroke(nameBox,0.88); order(movement,nameBox)
     local setButton = makeButton(movement,"Set Waypoint",UDim2.new(1,-4,0,42),UDim2.new())
     order(movement,setButton)
+    local dropdown = makeButton(movement,"",UDim2.new(1,-4,0,42),UDim2.new())
+    local updateCaption = dropdownCaption(dropdown,"Select Waypoint")
+    order(movement,dropdown)
+    local list = Instance.new("ScrollingFrame")
+    list.Name = "WaypointList"
+    list.Size = UDim2.new(1,-4,0,108)
+    list.BackgroundColor3 = Color3.fromRGB(21,22,24)
+    list.BorderSizePixel = 0
+    list.ScrollBarThickness = 3
+    list.ScrollBarImageColor3 = GREEN
+    list.ScrollingDirection = Enum.ScrollingDirection.Y
+    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    list.CanvasSize = UDim2.new()
+    list.ClipsDescendants = true
+    list.Visible = false
+    list.Parent = movement
+    corner(list,9); order(movement,list)
+    local pad = Instance.new("UIPadding",list)
+    pad.PaddingLeft = UDim.new(0,4); pad.PaddingRight = UDim.new(0,7)
+    pad.PaddingTop = UDim.new(0,4); pad.PaddingBottom = UDim.new(0,4)
+    local layout = Instance.new("UIListLayout",list)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0,4)
     local returnButton = makeButton(movement,"Teleport to Waypoint",UDim2.new(1,-4,0,42),UDim2.new())
     order(movement,returnButton)
+    local deleteButton = makeButton(movement,"Delete Waypoint",UDim2.new(1,-4,0,42),UDim2.new())
+    order(movement,deleteButton)
     local revisions = {}
     local function feedback(button,message,normal)
         local revision = (revisions[button] or 0) + 1
@@ -990,28 +1030,103 @@ do
             or not root or not root:IsA("BasePart") then return end
         return char,hum,root
     end
+    local function setExpanded(value)
+        expanded = value
+        list.Visible = value
+        updateCaption(selected or "Select Waypoint",expanded)
+    end
+    local function rebuild()
+        for _,child in ipairs(list:GetChildren()) do
+            if child:IsA("TextButton") then child:Destroy() end
+        end
+        local names = {}
+        for name in pairs(waypoints) do table.insert(names,name) end
+        table.sort(names,function(a,b)
+            local aa,bb = a:lower(),b:lower()
+            if aa == bb then return a < b end
+            return aa < bb
+        end)
+        for index,name in ipairs(names) do
+            local row = makeButton(list,name,UDim2.new(1,0,0,42),UDim2.new())
+            row.LayoutOrder = index
+            row.TextTruncate = Enum.TextTruncate.AtEnd
+            if name == selected then row.BackgroundColor3 = Color3.fromRGB(28,105,66) end
+            row.Activated:Connect(function()
+                if closed or not waypoints[name] then return end
+                selected = name
+                setExpanded(false)
+            end)
+        end
+        list.Size = UDim2.new(1,-4,0,math.min(146,math.max(50,#names*46+4)))
+        updateCaption(selected or "Select Waypoint",expanded)
+    end
     track(setButton.Activated:Connect(function()
         if closed then return end
-        local char = liveCharacter()
+        local char,hum,root = liveCharacter()
         if not char then feedback(setButton,"Character not ready","Set Waypoint"); return end
-        waypoint = char:GetPivot()
-        feedback(setButton,"Waypoint Saved!","Set Waypoint")
+        local name = nameBox.Text:match("^%s*(.-)%s*$")
+        if name == "" then
+            repeat
+                serial = serial + 1
+                name = "Waypoint " .. serial
+            until not waypoints[name]
+        end
+        local replacing = waypoints[name] ~= nil
+        waypoints[name] = root.Position
+        selected = name
+        nameBox.Text = ""
+        setExpanded(false)
+        rebuild()
+        feedback(setButton,replacing and "Waypoint Updated!" or "Waypoint Saved!","Set Waypoint")
+    end))
+    track(dropdown.Activated:Connect(function()
+        if closed then return end
+        if not expanded then
+            if not next(waypoints) then feedback(setButton,"Set a waypoint first","Set Waypoint"); return end
+            rebuild()
+            list.CanvasPosition = Vector2.zero
+        end
+        setExpanded(not expanded)
     end))
     track(returnButton.Activated:Connect(function()
         if closed then return end
         local normal = "Teleport to Waypoint"
-        if not waypoint then feedback(returnButton,"Set a waypoint first",normal); return end
+        local destination = selected and waypoints[selected]
+        if not destination then feedback(returnButton,"Select a waypoint first",normal); return end
         local char,hum,root = liveCharacter()
         if not char then feedback(returnButton,"Character not ready",normal); return end
         if movementRestricted(hum) or hum.SeatPart or root.Anchored or FlingEnabled then
             feedback(returnButton,"Movement unavailable",normal); return
         end
         local ok = pcall(function()
-            char:PivotTo(waypoint)
+            -- Translate the current model pivot by the root's positional delta.
+            -- Do not restore a saved rotation or alter camera, AutoRotate or shift lock.
+            local delta = destination - root.Position
+            char:PivotTo(char:GetPivot() + delta)
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
+            if boundRoot == root and lift and lift.Parent == root then
+                flightVelocity = Vector3.zero
+                lift.Velocity = Vector3.zero
+            end
         end)
+        setExpanded(false)
         feedback(returnButton,ok and "Returned to Waypoint" or "Teleport failed",normal)
+    end))
+    track(deleteButton.Activated:Connect(function()
+        if closed then return end
+        if not selected or not waypoints[selected] then feedback(deleteButton,"Select a waypoint first","Delete Waypoint"); return end
+        waypoints[selected] = nil
+        selected = nil
+        setExpanded(false)
+        rebuild()
+        feedback(deleteButton,"Waypoint Deleted!","Delete Waypoint")
+    end))
+    track(movement:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not movement.Visible then setExpanded(false) end
+    end))
+    track(Main:GetPropertyChangedSignal("Visible"):Connect(function()
+        if not Main.Visible then setExpanded(false) end
     end))
 end
 
@@ -2280,7 +2395,7 @@ end, function(err)
 end)
 if not ok then
     if startupGui then pcall(function() startupGui:Destroy() end) end
-    warn("[XL Cent v1.21.0] Startup failed: " .. startupError)
+    warn("[XL Cent v1.22.0] Startup failed: " .. startupError)
     pcall(function()
         game:GetService("StarterGui"):SetCore("SendNotification", {
             Title = "XL Cent startup error",
